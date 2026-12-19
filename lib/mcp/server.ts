@@ -7,6 +7,7 @@ import { registerBoardTools } from './tools/boards'
 import { registerTodoTools } from './tools/todos'
 import { registerNoteTools } from './tools/notes'
 import { registerHabitTools } from './tools/habits'
+import { registerRecordTools } from './tools/records'
 
 const deps = {
   getClient: () => createAdminClient(),
@@ -16,7 +17,7 @@ const deps = {
 type ToolResult = { content: Array<{ type: 'text'; text: string }> }
 type ToolHandler = (args: unknown) => Promise<ToolResult>
 
-// MCP server: ping + task tools + board tools + todo tools + note tools + habit tools.
+// MCP server: ping + task, board, todo, note, habit and record tools.
 export const mcpHandler = createMcpHandler((server) => {
   // The tool modules describe each tool as (name, description, zod shape,
   // handler). This maps that onto the SDK's registerTool, which takes a full
@@ -53,4 +54,5 @@ export const mcpHandler = createMcpHandler((server) => {
   registerTodoTools(tools, deps)
   registerNoteTools(tools, deps)
   registerHabitTools(tools, deps)
+  registerRecordTools(tools, deps)
 })

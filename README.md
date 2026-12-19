@@ -77,7 +77,7 @@ With `DISCOGS_TOKEN` set, the view also looks up cover art on Discogs for every 
 
 ## Claude MCP connector
 
-The app serves an MCP server at `/api/mcp` with 16 tools covering tasks, boards, todos, notes and habits.
+The app serves an MCP server at `/api/mcp` with 17 tools covering tasks, boards, todos, notes, habits and records (`search_records`, read-only).
 
 To connect from Claude: Settings → Connectors → Add custom connector, with the URL `https://<your-domain>/api/mcp`. Claude registers itself and sends you to a Vibe Board consent page. Sign in if asked, check that the address shown is Claude's, and choose **Allow**. Nothing is granted until you do.
 
