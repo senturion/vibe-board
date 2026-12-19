@@ -21,11 +21,34 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /** GET a Discogs API path as the token's owner, waiting once if rate limited. */
 export async function discogsGet<T>(path: string, token: string, fetchImpl: typeof fetch = fetch): Promise<T> {
+  const res = await discogsRequest('GET', path, undefined, token, fetchImpl)
+  return (await res.json()) as T
+}
+
+/** POST a JSON body to a Discogs API path as the token's owner. Discogs answers most edits with 204. */
+export async function discogsPost(path: string, body: unknown, token: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  await discogsRequest('POST', path, body, token, fetchImpl)
+}
+
+async function discogsRequest(
+  method: 'GET' | 'POST',
+  path: string,
+  body: unknown,
+  token: string,
+  fetchImpl: typeof fetch,
+): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     let res: Response
     try {
       res = await fetchImpl(`${API}${path}`, {
-        headers: { Authorization: `Discogs token=${token}`, 'User-Agent': USER_AGENT, Accept: 'application/json' },
+        method,
+        headers: {
+          Authorization: `Discogs token=${token}`,
+          'User-Agent': USER_AGENT,
+          Accept: 'application/json',
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
         cache: 'no-store',
       })
     } catch (err) {
@@ -38,8 +61,11 @@ export async function discogsGet<T>(path: string, token: string, fetchImpl: type
     }
     if (res.status === 401) throw new DiscogsError('Discogs refused the token (401). Check DISCOGS_TOKEN.', 401)
     if (res.status === 429) throw new DiscogsError('Discogs is rate limiting requests. Try again in a minute.', 429)
-    if (!res.ok) throw new DiscogsError(`Discogs answered ${res.status} for ${path.split('?')[0]}.`, res.status)
-    return (await res.json()) as T
+    if (!res.ok) {
+      const detail = await res.json().then((b: { message?: unknown }) => (typeof b?.message === 'string' ? `: ${b.message}` : ''), () => '')
+      throw new DiscogsError(`Discogs answered ${res.status} for ${method} ${path.split('?')[0]}${detail}`, res.status)
+    }
+    return res
   }
 }
 

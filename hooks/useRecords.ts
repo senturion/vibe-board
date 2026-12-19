@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/contexts/AuthContext'
-import type { CoversResponse, NewVinylRecord, SyncResponse, VinylRecord } from '@/lib/types'
+import type { CoversResponse, NewVinylRecord, RecordEdit, RecordEditOptions, SyncResponse, VinylRecord } from '@/lib/types'
 import type { Database } from '@/lib/supabase/types'
 import { mapRecord, newRecordsOnly } from '@/lib/records'
 import { notifyError } from '@/lib/notify'
@@ -132,6 +132,27 @@ export function useRecords() {
     }
   }, [supabase, queryClient, queryKey])
 
+  /**
+   * Saves an edit through the server, which writes synced records to Discogs
+   * first. Throws with the reason if anything was not saved; whatever was
+   * saved still shows.
+   */
+  const updateRecord = useCallback(async (id: string, edit: RecordEdit): Promise<VinylRecord> => {
+    const res = await fetch(`/api/records/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(edit),
+    })
+    const body = (await res.json().catch(() => ({}))) as { record?: VinylRecord; error?: string }
+    if (body.record) {
+      const saved = body.record
+      queryClient.setQueryData<VinylRecord[]>(queryKey, prev => (prev ?? []).map(r => (r.id === saved.id ? saved : r)))
+    }
+    if (!res.ok || !body.record) throw new Error(body.error ?? `The server answered ${res.status}.`)
+    return body.record
+  }, [queryClient, queryKey])
+
   const [coverStatus, setCoverStatus] = useState<CoverStatus>({ state: 'idle' })
 
   /**
@@ -244,5 +265,26 @@ export function useRecords() {
     error: query.error ? query.error.message : null,
     importRecords,
     deleteRecord,
+    updateRecord,
   }
+}
+
+/**
+ * Folder and condition choices from the Discogs account, for editing synced
+ * records. Null data with an error message when they cannot be had; the form
+ * then takes free text.
+ */
+export function useRecordEditOptions(enabled: boolean) {
+  return useQuery({
+    queryKey: ['records', 'edit-options'],
+    enabled,
+    staleTime: 10 * 60 * 1000,
+    retry: false,
+    queryFn: async (): Promise<RecordEditOptions> => {
+      const res = await fetch('/api/records/edit-options', { cache: 'no-store' })
+      const body = (await res.json().catch(() => ({}))) as Partial<RecordEditOptions> & { error?: string }
+      if (!res.ok) throw new Error(body.error ?? `The server answered ${res.status}.`)
+      return body as RecordEditOptions
+    },
+  })
 }
