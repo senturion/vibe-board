@@ -1,10 +1,10 @@
 'use client'
 
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/contexts/AuthContext'
-import type { NewVinylRecord, VinylRecord } from '@/lib/types'
+import type { CoversResponse, NewVinylRecord, VinylRecord } from '@/lib/types'
 import type { Database } from '@/lib/supabase/types'
 import { newRecordsOnly } from '@/lib/records'
 import { notifyError } from '@/lib/notify'
@@ -34,6 +34,9 @@ export function mapRecord(r: RecordRow): VinylRecord {
     rating: r.rating ?? undefined,
     purchasePrice: r.purchase_price ?? undefined,
     purchaseCurrency: r.purchase_currency ?? undefined,
+    coverUrl: r.cover_url ?? undefined,
+    coverThumbUrl: r.cover_thumb_url ?? undefined,
+    coverCheckedAt: r.cover_checked_at ? new Date(r.cover_checked_at).getTime() : undefined,
     addedAt: new Date(r.added_at).getTime(),
   }
 }
@@ -58,6 +61,23 @@ function toInsert(userId: string, r: NewVinylRecord): RecordInsert {
     added_at: new Date(r.addedAt).toISOString(),
   }
 }
+
+export type CoverStatus =
+  | { state: 'idle' }
+  | { state: 'running'; pending?: number }
+  | { state: 'waiting'; pending: number; seconds: number }
+  | { state: 'no-token' }
+  | { state: 'error'; message: string }
+
+/** Records that have a Discogs release and have not been looked up yet. */
+export function needsCover(r: VinylRecord): boolean {
+  return r.discogsReleaseId !== undefined && r.coverCheckedAt === undefined
+}
+
+// One lookup at a time across the app, however many components ask.
+let coverRunActive = false
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 export interface ImportResult {
   added: number
@@ -125,8 +145,70 @@ export function useRecords() {
     }
   }, [supabase, queryClient, queryKey])
 
+  const [coverStatus, setCoverStatus] = useState<CoverStatus>({ state: 'idle' })
+
+  /**
+   * Asks the server to look up cover art on Discogs, batch by batch, until
+   * every record with a release has been tried. Waits when Discogs asks it to.
+   */
+  const fetchCovers = useCallback(async () => {
+    if (coverRunActive) return
+    coverRunActive = true
+    try {
+      setCoverStatus({ state: 'running' })
+      for (;;) {
+        const res = await fetch('/api/records/covers', { method: 'POST', cache: 'no-store' })
+        const body = (await res.json().catch(() => ({}))) as Partial<CoversResponse> & { error?: string }
+
+        if (body.updated?.length) {
+          const byId = new Map(body.updated.map(u => [u.id, u]))
+          queryClient.setQueryData<VinylRecord[]>(queryKey, prev => (prev ?? []).map(r => {
+            const u = byId.get(r.id)
+            return u
+              ? {
+                  ...r,
+                  coverUrl: u.coverUrl ?? undefined,
+                  coverThumbUrl: u.coverThumbUrl ?? undefined,
+                  coverCheckedAt: new Date(u.coverCheckedAt).getTime(),
+                }
+              : r
+          }))
+        }
+
+        if (res.status === 501) {
+          setCoverStatus({ state: 'no-token' })
+          return
+        }
+        if (!res.ok) {
+          setCoverStatus({ state: 'error', message: body.error ?? `The server answered ${res.status}.` })
+          return
+        }
+        const pending = body.pending ?? 0
+        if (pending === 0) {
+          setCoverStatus({ state: 'idle' })
+          return
+        }
+        if (body.retryAfterSeconds) {
+          setCoverStatus({ state: 'waiting', pending, seconds: body.retryAfterSeconds })
+          await sleep(body.retryAfterSeconds * 1000)
+        } else if (!body.updated?.length) {
+          // No progress and no reason given: stop rather than loop forever.
+          setCoverStatus({ state: 'error', message: 'Cover lookup made no progress.' })
+          return
+        }
+        setCoverStatus({ state: 'running', pending })
+      }
+    } catch (err) {
+      setCoverStatus({ state: 'error', message: err instanceof Error ? err.message : String(err) })
+    } finally {
+      coverRunActive = false
+    }
+  }, [queryClient, queryKey])
+
   return {
     records,
+    coverStatus,
+    fetchCovers,
     loading: query.isPending && !!user,
     error: query.error ? query.error.message : null,
     importRecords,

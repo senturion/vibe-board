@@ -51,6 +51,7 @@ CI runs lint, typecheck, tests and build on every pull request and on `main`.
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Reminders | Web push keys |
 | `CALENDAR_ICS_URLS` | Today schedule (optional) | Private iCal links, such as Google's "secret address in iCal format". Separate several with spaces or commas |
 | `ICLOUD_USERNAME`, `ICLOUD_APP_PASSWORD` | Today schedule (optional) | Your Apple ID and an app-specific password, for iCloud calendars over CalDAV |
+| `DISCOGS_TOKEN` | Record cover art (optional) | Personal access token from discogs.com → Settings → Developers. Server only |
 | `GOAL_PLANNER_PROVIDER`, `GOAL_PLANNER_MODEL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `GOAL_PLANNER_TIMEOUT_MS` | AI features (optional) | Server-side defaults; see below |
 
 Set them in `.env.local` for local work and in the Vercel dashboard for production. A change in Vercel takes effect on the next deployment.
@@ -68,6 +69,8 @@ Turn off new signups in Supabase (Authentication → Sign In / Up). The app has 
 ## Records
 
 The Records view lists a vinyl collection, with search (every word must match the artist, title, label, catalogue number, format, folder, notes or year), folder filters and sorting. **Import CSV** reads a collection export from Discogs or Plastic. Importing the same file again adds only records not already there, matched on Discogs release id, or artist and title when there is none. The year shown is the year of that pressing, as Discogs records it, not the album's original release.
+
+With `DISCOGS_TOKEN` set, the view looks up cover art on Discogs for every record with a Discogs release id, about 60 a minute (Discogs' limit), and saves the image addresses. Each record is looked up once; one with no image on Discogs shows a placeholder. To look one up again, clear its `cover_checked_at` in Supabase. Images load from Discogs' servers.
 
 ## Claude MCP connector
 

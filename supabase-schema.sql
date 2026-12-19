@@ -793,6 +793,9 @@ create table public.records (
   rating smallint check (rating between 1 and 5),
   purchase_price numeric(10, 2),
   purchase_currency text,
+  cover_url text,
+  cover_thumb_url text,
+  cover_checked_at timestamptz,
   added_at timestamptz default now() not null,
   created_at timestamptz default now() not null,
   updated_at timestamptz default now() not null

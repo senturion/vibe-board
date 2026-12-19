@@ -1,8 +1,8 @@
 'use client'
 
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Disc3, Search, Upload, X, ExternalLink, Trash2, Loader2 } from 'lucide-react'
-import { useRecords } from '@/hooks/useRecords'
+import { needsCover, useRecords, type CoverStatus } from '@/hooks/useRecords'
 import { parseCollectionCsv, RecordImportError, searchRecords, sortRecords } from '@/lib/records'
 import type { RecordSortBy, VinylRecord } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -18,7 +18,7 @@ const SORT_OPTIONS: { id: RecordSortBy; label: string }[] = [
 ]
 
 export function RecordsPage() {
-  const { records, loading, error, importRecords, deleteRecord } = useRecords()
+  const { records, loading, error, importRecords, deleteRecord, coverStatus, fetchCovers } = useRecords()
   const [query, setQuery] = useState('')
   const [folder, setFolder] = useState<string | null>(null)
   const [sortBy, setSortBy] = useState<RecordSortBy>('artist')
@@ -26,6 +26,12 @@ export function RecordsPage() {
   const [importing, setImporting] = useState(false)
   const [importMessage, setImportMessage] = useState<{ text: string; isError: boolean } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // Look up cover art for any record that has not been tried yet.
+  const anyNeedCover = useMemo(() => records.some(needsCover), [records])
+  useEffect(() => {
+    if (anyNeedCover) fetchCovers()
+  }, [anyNeedCover, fetchCovers])
 
   const folders = useMemo(() => {
     const counts = new Map<string, number>()
@@ -117,6 +123,8 @@ export function RecordsPage() {
         </div>
       )}
 
+      <CoverStatusLine status={coverStatus} onRetry={fetchCovers} />
+
       {/* Search, folders and sort */}
       {records.length > 0 && (
         <div className="px-4 sm:px-6 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)] space-y-3">
@@ -206,6 +214,65 @@ export function RecordsPage() {
   )
 }
 
+function CoverStatusLine({ status, onRetry }: { status: CoverStatus; onRetry: () => void }) {
+  if (status.state === 'idle') return null
+  let text: string
+  switch (status.state) {
+    case 'running':
+      text = status.pending ? `Fetching cover art from Discogs… ${status.pending} to go` : 'Fetching cover art from Discogs…'
+      break
+    case 'waiting':
+      text = `Discogs limits requests to 60 a minute. ${status.pending} covers to go; carrying on in ${status.seconds} s.`
+      break
+    case 'no-token':
+      text = 'Cover art needs a Discogs token: set DISCOGS_TOKEN in Vercel and redeploy.'
+      break
+    case 'error':
+      text = `Cover art lookup stopped: ${status.message}`
+      break
+  }
+  return (
+    <div className="flex items-center gap-3 px-4 sm:px-6 py-2 text-[12px] text-[var(--text-tertiary)] border-b border-[var(--border-subtle)]">
+      {(status.state === 'running' || status.state === 'waiting') && <Loader2 size={12} className="animate-spin shrink-0" />}
+      <span className={cn(status.state === 'error' && 'text-red-400')}>{text}</span>
+      {status.state === 'error' && (
+        <button onClick={onRetry} className="text-[var(--accent)] hover:underline shrink-0">Try again</button>
+      )}
+    </div>
+  )
+}
+
+function Cover({ src, size, className }: { src?: string; size: number; className?: string }) {
+  const [failed, setFailed] = useState(false)
+  if (!src || failed) {
+    return (
+      <div
+        className={cn('flex items-center justify-center bg-[var(--bg-tertiary)] text-[var(--text-tertiary)] shrink-0', className)}
+        style={{ width: size, height: size }}
+        aria-hidden
+      >
+        <Disc3 size={Math.round(size * 0.45)} />
+      </div>
+    )
+  }
+  return (
+    // Discogs images come straight from its CDN; Next's image optimiser would
+    // only add a server round trip for a thumbnail this small.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      width={size}
+      height={size}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={cn('object-cover bg-[var(--bg-tertiary)] shrink-0', className)}
+      style={{ width: size, height: size }}
+    />
+  )
+}
+
 function FolderChip({ label, count, active, onClick }: { label: string; count: number; active: boolean; onClick: () => void }) {
   return (
     <button
@@ -249,8 +316,9 @@ function RecordRow({ record, open, onToggle, onDelete }: {
       <button
         onClick={onToggle}
         aria-expanded={open}
-        className="w-full flex items-baseline gap-3 px-4 sm:px-6 py-3 text-left hover:bg-[var(--bg-secondary)] transition-colors"
+        className="w-full flex items-center gap-3 px-4 sm:px-6 py-3 text-left hover:bg-[var(--bg-secondary)] transition-colors"
       >
+        <Cover src={record.coverThumbUrl} size={44} />
         <div className="flex-1 min-w-0">
           <p className="text-[14px] text-[var(--text-primary)] truncate">{record.title}</p>
           <p className="text-[12px] text-[var(--text-secondary)] truncate">
@@ -265,32 +333,35 @@ function RecordRow({ record, open, onToggle, onDelete }: {
         )}
       </button>
       {open && (
-        <div className="px-4 sm:px-6 pb-4 -mt-1">
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[12px]">
-            {details.filter(([, v]) => v).map(([k, v]) => (
-              <div key={k} className="contents">
-                <dt className="text-[var(--text-tertiary)]">{k}</dt>
-                <dd className="text-[var(--text-secondary)] break-words">{v}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="flex items-center gap-4 mt-3">
-            {record.discogsReleaseId !== undefined && (
-              <a
-                href={`https://www.discogs.com/release/${record.discogsReleaseId}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1 text-[12px] text-[var(--accent)] hover:underline"
+        <div className="px-4 sm:px-6 pb-4 flex flex-col sm:flex-row gap-4">
+          {record.coverUrl && <Cover src={record.coverUrl} size={200} />}
+          <div className="min-w-0 flex-1">
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[12px]">
+              {details.filter(([, v]) => v).map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="text-[var(--text-tertiary)]">{k}</dt>
+                  <dd className="text-[var(--text-secondary)] break-words">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="flex items-center gap-4 mt-3">
+              {record.discogsReleaseId !== undefined && (
+                <a
+                  href={`https://www.discogs.com/release/${record.discogsReleaseId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1 text-[12px] text-[var(--accent)] hover:underline"
+                >
+                  <ExternalLink size={12} /> View on Discogs
+                </a>
+              )}
+              <button
+                onClick={onDelete}
+                className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-red-400 transition-colors"
               >
-                <ExternalLink size={12} /> View on Discogs
-              </a>
-            )}
-            <button
-              onClick={onDelete}
-              className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-red-400 transition-colors"
-            >
-              <Trash2 size={12} /> Remove
-            </button>
+                <Trash2 size={12} /> Remove
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -15,6 +15,11 @@ export interface VinylRecord {
   rating?: number // 1-5
   purchasePrice?: number
   purchaseCurrency?: string
+  /** Cover images on Discogs, full size and about 150px. */
+  coverUrl?: string
+  coverThumbUrl?: string
+  /** When Discogs was last asked for the cover, found or not. */
+  coverCheckedAt?: number
   addedAt: number
 }
 
@@ -22,3 +27,12 @@ export interface VinylRecord {
 export type NewVinylRecord = Omit<VinylRecord, 'id'>
 
 export type RecordSortBy = 'artist' | 'title' | 'released' | 'added'
+
+/** Answer of POST /api/records/covers. */
+export interface CoversResponse {
+  updated: { id: string; coverUrl: string | null; coverThumbUrl: string | null; coverCheckedAt: string }[]
+  /** Records still waiting for a lookup. */
+  pending: number
+  /** Set when Discogs asked us to slow down. */
+  retryAfterSeconds?: number
+}

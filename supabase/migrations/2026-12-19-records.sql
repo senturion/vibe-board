@@ -2,7 +2,7 @@
 --
 -- One row per copy you own. Records can be imported from a Discogs-format
 -- collection CSV (Discogs and Plastic both export one); discogs_release_id
--- keeps the link to the release on Discogs.
+-- keeps the link to the release on Discogs, and cover art is looked up there.
 --
 -- Safe to run more than once. Run it in the Supabase SQL Editor.
 
@@ -23,10 +23,19 @@ create table if not exists public.records (
   rating smallint check (rating between 1 and 5),
   purchase_price numeric(10, 2),
   purchase_currency text,
+  cover_url text,
+  cover_thumb_url text,
+  cover_checked_at timestamptz,
   added_at timestamptz default now() not null,
   created_at timestamptz default now() not null,
   updated_at timestamptz default now() not null
 );
+
+-- Cover art columns. Repeated here so that running this file on a records
+-- table made by an earlier version of it adds them.
+alter table public.records add column if not exists cover_url text;
+alter table public.records add column if not exists cover_thumb_url text;
+alter table public.records add column if not exists cover_checked_at timestamptz;
 
 create index if not exists records_user_id_idx on public.records (user_id);
 

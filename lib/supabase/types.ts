@@ -835,6 +835,9 @@ export type Database = {
           added_at: string
           artist: string
           catalog_number: string | null
+          cover_checked_at: string | null
+          cover_thumb_url: string | null
+          cover_url: string | null
           created_at: string
           discogs_release_id: number | null
           folder: string | null
@@ -856,6 +859,9 @@ export type Database = {
           added_at?: string
           artist: string
           catalog_number?: string | null
+          cover_checked_at?: string | null
+          cover_thumb_url?: string | null
+          cover_url?: string | null
           created_at?: string
           discogs_release_id?: number | null
           folder?: string | null
@@ -877,6 +883,9 @@ export type Database = {
           added_at?: string
           artist?: string
           catalog_number?: string | null
+          cover_checked_at?: string | null
+          cover_thumb_url?: string | null
+          cover_url?: string | null
           created_at?: string
           discogs_release_id?: number | null
           folder?: string | null
