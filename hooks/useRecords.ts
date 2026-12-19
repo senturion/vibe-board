@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/contexts/AuthContext'
 import type { CoversResponse, NewVinylRecord, SyncResponse, VinylRecord } from '@/lib/types'
 import type { Database } from '@/lib/supabase/types'
-import { newRecordsOnly } from '@/lib/records'
+import { mapRecord, newRecordsOnly } from '@/lib/records'
 import { notifyError } from '@/lib/notify'
 
 type RecordRow = Database['public']['Tables']['records']['Row']
@@ -16,31 +16,6 @@ export const recordsQueryKey = (userId: string | undefined) => ['records', userI
 
 const PAGE_SIZE = 1000
 const BATCH_SIZE = 500
-
-export function mapRecord(r: RecordRow): VinylRecord {
-  return {
-    id: r.id,
-    artist: r.artist,
-    title: r.title,
-    label: r.label ?? undefined,
-    catalogNumber: r.catalog_number ?? undefined,
-    format: r.format ?? undefined,
-    released: r.released ?? undefined,
-    folder: r.folder ?? undefined,
-    discogsReleaseId: r.discogs_release_id ?? undefined,
-    discogsInstanceId: r.discogs_instance_id ?? undefined,
-    mediaCondition: r.media_condition ?? undefined,
-    sleeveCondition: r.sleeve_condition ?? undefined,
-    notes: r.notes ?? undefined,
-    rating: r.rating ?? undefined,
-    purchasePrice: r.purchase_price ?? undefined,
-    purchaseCurrency: r.purchase_currency ?? undefined,
-    coverUrl: r.cover_url ?? undefined,
-    coverThumbUrl: r.cover_thumb_url ?? undefined,
-    coverCheckedAt: r.cover_checked_at ? new Date(r.cover_checked_at).getTime() : undefined,
-    addedAt: new Date(r.added_at).getTime(),
-  }
-}
 
 function toInsert(userId: string, r: NewVinylRecord): RecordInsert {
   return {
