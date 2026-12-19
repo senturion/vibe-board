@@ -2,7 +2,7 @@
 // NAVIGATION
 // =====================================================
 
-export type ViewId = 'today' | 'board' | 'habits' | 'goals' | 'journal' | 'routines' | 'focus' | 'activity'
+export type ViewId = 'today' | 'board' | 'habits' | 'goals' | 'journal' | 'routines' | 'focus' | 'activity' | 'records'
 
 export const VIEWS: { id: ViewId; title: string; icon: string }[] = [
   { id: 'today', title: 'Today', icon: 'Sun' },
@@ -13,6 +13,7 @@ export const VIEWS: { id: ViewId; title: string; icon: string }[] = [
   { id: 'journal', title: 'Journal', icon: 'BookOpen' },
   { id: 'focus', title: 'Focus', icon: 'Timer' },
   { id: 'activity', title: 'Activity', icon: 'Activity' },
+  { id: 'records', title: 'Records', icon: 'Disc3' },
 ]
 
 export type SectionViewMode = 'list' | 'day' | 'week' | 'month'

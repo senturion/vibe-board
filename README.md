@@ -51,6 +51,7 @@ CI runs lint, typecheck, tests and build on every pull request and on `main`.
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Reminders | Web push keys |
 | `CALENDAR_ICS_URLS` | Today schedule (optional) | Private iCal links, such as Google's "secret address in iCal format". Separate several with spaces or commas |
 | `ICLOUD_USERNAME`, `ICLOUD_APP_PASSWORD` | Today schedule (optional) | Your Apple ID and an app-specific password, for iCloud calendars over CalDAV |
+| `DISCOGS_TOKEN` | Records: Discogs sync and cover art (optional) | Personal access token from discogs.com → Settings → Developers. Server only |
 | `GOAL_PLANNER_PROVIDER`, `GOAL_PLANNER_MODEL`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `GOAL_PLANNER_TIMEOUT_MS` | AI features (optional) | Server-side defaults; see below |
 
 Set them in `.env.local` for local work and in the Vercel dashboard for production. A change in Vercel takes effect on the next deployment.
@@ -61,8 +62,18 @@ Set them in `.env.local` for local work and in the Vercel dashboard for producti
 
 - `2026-05-04-mcp-oauth.sql` adds the tables the MCP sign-in flow uses.
 - `2026-11-15-indexes.sql` adds indexes. It changes no data and is safe to run more than once.
+- `2026-12-19-records.sql` adds the `records` table for the vinyl collection. Run it before deploying this version: backups include records and fail if the table is missing.
+- `2026-12-19-records-discogs-sync.sql` adds what syncing with Discogs needs. Run it after the one above.
 
 Turn off new signups in Supabase (Authentication → Sign In / Up). The app has no signup page, but the Supabase API would still accept one.
+
+## Records
+
+The Records view lists a vinyl collection, with search (every word must match the artist, title, label, catalogue number, format, folder, notes or year), folder filters and sorting. **Import CSV** reads a collection export from Discogs or Plastic. Importing the same file again adds only records not already there, matched on Discogs release id, or artist and title when there is none. The year shown is the year of that pressing, as Discogs records it, not the album's original release.
+
+**Sync** copies your Discogs collection (the account that owns `DISCOGS_TOKEN`) into the `records` table, and also runs by itself the first time you open Records after the app loads. Discogs is the master copy: new records are added, changed ones updated, and records removed from your Discogs collection are removed here. Records you imported from a CSV are matched to their Discogs copy by release, so they are not duplicated; ones Discogs has no match for are never removed by a sync. Purchase prices are kept, since Discogs does not have them. If a sync would remove more than half the synced records, it keeps them and asks first. Removing a synced record in the app only lasts until the next sync: remove it on Discogs. Only `MCP_OWNER_USER_ID`, when set, may sync.
+
+With `DISCOGS_TOKEN` set, the view also looks up cover art on Discogs for every record with a Discogs release id, about 60 a minute (Discogs' limit), and saves the image addresses. Each record is looked up once; one with no image on Discogs shows a placeholder. To look one up again, clear its `cover_checked_at` in Supabase. Images load from Discogs' servers.
 
 ## Claude MCP connector
 

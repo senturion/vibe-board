@@ -1,6 +1,6 @@
 'use client'
 
-import { Sun, LayoutDashboard, Columns3, Target, Flag, BookOpen, ListChecks, Timer, Activity } from 'lucide-react'
+import { Sun, LayoutDashboard, Columns3, Target, Flag, BookOpen, ListChecks, Timer, Activity, Disc3 } from 'lucide-react'
 import { useNavigation } from '@/contexts/NavigationContext'
 import { ViewId, VIEWS } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -15,6 +15,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ size?: number; className?: 
   ListChecks,
   Timer,
   Activity,
+  Disc3,
 }
 
 interface MainNavProps {

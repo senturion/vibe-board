@@ -25,6 +25,7 @@ import { JournalPage } from '@/components/journal/JournalPage'
 import { FocusPage, FocusBar, StopFocusPrompt } from '@/components/focus'
 import { ActivityLog } from '@/components/activity/ActivityLog'
 import { TodayPage } from '@/components/today/TodayPage'
+import { RecordsPage } from '@/components/records'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { AuthGuard } from '@/components/AuthGuard'
 import { useStaleTasks } from '@/hooks/useStaleTasks'
@@ -183,6 +184,12 @@ export default function Home() {
             <ActivityLog />
           </ErrorBoundary>
         )
+      case 'records':
+        return (
+          <ErrorBoundary section="Records">
+            <RecordsPage />
+          </ErrorBoundary>
+        )
       case 'board':
       default:
         return (
@@ -258,7 +265,9 @@ export default function Home() {
               <span className="italic">Vibe</span>
               <span className="text-[var(--accent)]">Board</span>
             </h1>
-            <MainNav className="hidden lg:flex" />
+            {/* Icons only until there is room for every label. */}
+            <MainNav compact className="hidden lg:flex xl:hidden" />
+            <MainNav className="hidden xl:flex" />
           </div>
 
           {/* App-wide actions. On phones these live in the board's Controls
