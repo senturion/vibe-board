@@ -9,6 +9,8 @@ export interface VinylRecord {
   released?: number
   folder?: string
   discogsReleaseId?: number
+  /** This copy in the Discogs collection, once synced. */
+  discogsInstanceId?: number
   mediaCondition?: string
   sleeveCondition?: string
   notes?: string
@@ -35,4 +37,19 @@ export interface CoversResponse {
   pending: number
   /** Set when Discogs asked us to slow down. */
   retryAfterSeconds?: number
+}
+
+/** Answer of POST /api/records/sync. */
+export interface SyncResponse {
+  /** The Discogs account synced from. */
+  username: string
+  /** Records in the Discogs collection. */
+  total: number
+  added: number
+  /** CSV imports matched to their Discogs copy. */
+  linked: number
+  updated: number
+  removed: number
+  /** Removals held back because they were more than half the list. */
+  removalHeld?: number
 }

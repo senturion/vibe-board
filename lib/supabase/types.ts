@@ -839,6 +839,7 @@ export type Database = {
           cover_thumb_url: string | null
           cover_url: string | null
           created_at: string
+          discogs_instance_id: number | null
           discogs_release_id: number | null
           folder: string | null
           format: string | null
@@ -863,6 +864,7 @@ export type Database = {
           cover_thumb_url?: string | null
           cover_url?: string | null
           created_at?: string
+          discogs_instance_id?: number | null
           discogs_release_id?: number | null
           folder?: string | null
           format?: string | null
@@ -887,6 +889,7 @@ export type Database = {
           cover_thumb_url?: string | null
           cover_url?: string | null
           created_at?: string
+          discogs_instance_id?: number | null
           discogs_release_id?: number | null
           folder?: string | null
           format?: string | null

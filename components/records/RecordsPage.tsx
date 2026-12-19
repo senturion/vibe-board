@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Disc3, Search, Upload, X, ExternalLink, Trash2, Loader2 } from 'lucide-react'
-import { needsCover, useRecords, type CoverStatus } from '@/hooks/useRecords'
+import { Disc3, Search, Upload, X, ExternalLink, Trash2, Loader2, RefreshCw } from 'lucide-react'
+import { needsCover, useRecords, type CoverStatus, type SyncStatus } from '@/hooks/useRecords'
 import { parseCollectionCsv, RecordImportError, searchRecords, sortRecords } from '@/lib/records'
 import type { RecordSortBy, VinylRecord } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -18,7 +18,10 @@ const SORT_OPTIONS: { id: RecordSortBy; label: string }[] = [
 ]
 
 export function RecordsPage() {
-  const { records, loading, error, importRecords, deleteRecord, coverStatus, fetchCovers } = useRecords()
+  const {
+    records, loading, error, importRecords, deleteRecord,
+    coverStatus, fetchCovers, syncStatus, syncFromDiscogs, autoSync,
+  } = useRecords()
   const [query, setQuery] = useState('')
   const [folder, setFolder] = useState<string | null>(null)
   const [sortBy, setSortBy] = useState<RecordSortBy>('artist')
@@ -27,11 +30,18 @@ export function RecordsPage() {
   const [importMessage, setImportMessage] = useState<{ text: string; isError: boolean } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  // Look up cover art for any record that has not been tried yet.
+  // Bring the list in line with Discogs once per session.
+  useEffect(() => {
+    if (!loading && !error) autoSync()
+  }, [loading, error, autoSync])
+
+  // Look up cover art for any record that has not been tried yet. Not while
+  // syncing: a sync brings covers for everything on Discogs.
+
   const anyNeedCover = useMemo(() => records.some(needsCover), [records])
   useEffect(() => {
-    if (anyNeedCover) fetchCovers()
-  }, [anyNeedCover, fetchCovers])
+    if (anyNeedCover && syncStatus.state !== 'running') fetchCovers()
+  }, [anyNeedCover, fetchCovers, syncStatus.state])
 
   const folders = useMemo(() => {
     const counts = new Map<string, number>()
@@ -74,7 +84,11 @@ export function RecordsPage() {
   }
 
   const handleDelete = async (record: VinylRecord) => {
-    if (!window.confirm(`Remove ${record.artist} – ${record.title} from your collection?`)) return
+    const fromDiscogs = record.discogsInstanceId !== undefined
+    const question = fromDiscogs
+      ? `Remove ${record.artist} – ${record.title} from this list? It is still in your Discogs collection, so the next sync will add it back. To remove it for good, remove it on Discogs.`
+      : `Remove ${record.artist} – ${record.title} from your collection?`
+    if (!window.confirm(question)) return
     setOpenId(null)
     await deleteRecord(record.id)
   }
@@ -90,14 +104,26 @@ export function RecordsPage() {
             <span className="text-[12px] text-[var(--text-tertiary)] tabular-nums">{records.length}</span>
           )}
         </div>
-        <button
-          onClick={() => fileInputRef.current?.click()}
-          disabled={importing}
-          className="flex items-center gap-2 px-3 py-1.5 border border-[var(--border)] text-[11px] uppercase tracking-[0.1em] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--text-tertiary)] transition-colors disabled:opacity-60"
-        >
-          {importing ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-          Import CSV
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => syncFromDiscogs()}
+            disabled={syncStatus.state === 'running'}
+            title="Copy your Discogs collection into this list"
+            className="flex items-center gap-2 px-3 py-1.5 border border-[var(--border)] text-[11px] uppercase tracking-[0.1em] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--text-tertiary)] transition-colors disabled:opacity-60"
+          >
+            <RefreshCw size={14} className={cn(syncStatus.state === 'running' && 'animate-spin')} />
+            Sync
+          </button>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importing}
+            className="flex items-center gap-2 px-3 py-1.5 border border-[var(--border)] text-[11px] uppercase tracking-[0.1em] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--text-tertiary)] transition-colors disabled:opacity-60"
+          >
+            {importing ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+            <span className="hidden sm:inline">Import CSV</span>
+            <span className="sm:hidden">CSV</span>
+          </button>
+        </div>
         <input
           ref={fileInputRef}
           type="file"
@@ -123,7 +149,11 @@ export function RecordsPage() {
         </div>
       )}
 
-      <CoverStatusLine status={coverStatus} onRetry={fetchCovers} />
+      <SyncStatusLine status={syncStatus} onConfirmRemovals={() => syncFromDiscogs({ confirmRemovals: true })} onRetry={() => syncFromDiscogs()} />
+      {/* The sync line already says a token is missing. */}
+      {!(coverStatus.state === 'no-token' && syncStatus.state === 'no-token') && (
+        <CoverStatusLine status={coverStatus} onRetry={fetchCovers} />
+      )}
 
       {/* Search, folders and sort */}
       {records.length > 0 && (
@@ -186,7 +216,7 @@ export function RecordsPage() {
             <Disc3 size={48} className="text-[var(--text-tertiary)] mb-4" />
             <p className="text-[var(--text-secondary)] mb-2">No records yet</p>
             <p className="text-[12px] text-[var(--text-tertiary)] max-w-sm">
-              Import a collection CSV exported from Discogs or Plastic.
+              Press Sync to copy your Discogs collection, or import a collection CSV exported from Discogs or Plastic.
             </p>
           </div>
         ) : visible.length === 0 ? (
@@ -210,6 +240,53 @@ export function RecordsPage() {
           </p>
         )}
       </div>
+    </div>
+  )
+}
+
+function SyncStatusLine({ status, onConfirmRemovals, onRetry }: {
+  status: SyncStatus
+  onConfirmRemovals: () => void
+  onRetry: () => void
+}) {
+  if (status.state === 'idle') return null
+  let text: string
+  let action: { label: string; onClick: () => void } | null = null
+  let isError = false
+  switch (status.state) {
+    case 'running':
+      text = 'Syncing with Discogs…'
+      break
+    case 'no-token':
+      text = 'Syncing and cover art need a Discogs token: set DISCOGS_TOKEN in Vercel and redeploy.'
+      break
+    case 'error':
+      text = `Sync failed: ${status.message}`
+      action = { label: 'Try again', onClick: onRetry }
+      isError = true
+      break
+    case 'done': {
+      const r = status.result
+      const changes = [
+        r.added && `${r.added} added`,
+        r.linked && `${r.linked} matched to your imports`,
+        r.removed && `${r.removed} removed`,
+      ].filter(Boolean)
+      text = `Synced with Discogs (${r.username}): ${r.total} record${r.total === 1 ? '' : 's'}${changes.length ? `, ${changes.join(', ')}` : ', no changes'}.`
+      if (r.removalHeld) {
+        text += ` ${r.removalHeld} records are no longer on Discogs and were kept, as that is more than half your list.`
+        action = { label: `Remove ${r.removalHeld}`, onClick: onConfirmRemovals }
+      }
+      break
+    }
+  }
+  return (
+    <div className="flex items-center gap-3 px-4 sm:px-6 py-2 text-[12px] text-[var(--text-tertiary)] border-b border-[var(--border-subtle)]">
+      {status.state === 'running' && <Loader2 size={12} className="animate-spin shrink-0" />}
+      <span className={cn(isError && 'text-red-400')}>{text}</span>
+      {action && (
+        <button onClick={action.onClick} className="text-[var(--accent)] hover:underline shrink-0">{action.label}</button>
+      )}
     </div>
   )
 }

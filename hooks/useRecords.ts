@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/contexts/AuthContext'
-import type { CoversResponse, NewVinylRecord, VinylRecord } from '@/lib/types'
+import type { CoversResponse, NewVinylRecord, SyncResponse, VinylRecord } from '@/lib/types'
 import type { Database } from '@/lib/supabase/types'
 import { newRecordsOnly } from '@/lib/records'
 import { notifyError } from '@/lib/notify'
@@ -28,6 +28,7 @@ export function mapRecord(r: RecordRow): VinylRecord {
     released: r.released ?? undefined,
     folder: r.folder ?? undefined,
     discogsReleaseId: r.discogs_release_id ?? undefined,
+    discogsInstanceId: r.discogs_instance_id ?? undefined,
     mediaCondition: r.media_condition ?? undefined,
     sleeveCondition: r.sleeve_condition ?? undefined,
     notes: r.notes ?? undefined,
@@ -76,6 +77,17 @@ export function needsCover(r: VinylRecord): boolean {
 
 // One lookup at a time across the app, however many components ask.
 let coverRunActive = false
+
+export type SyncStatus =
+  | { state: 'idle' }
+  | { state: 'running' }
+  | { state: 'done'; result: SyncResponse }
+  | { state: 'no-token' }
+  | { state: 'error'; message: string }
+
+let syncRunActive = false
+// Sync automatically once per app session, on the first visit to Records.
+let autoSyncDone = false
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -205,8 +217,52 @@ export function useRecords() {
     }
   }, [queryClient, queryKey])
 
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>({ state: 'idle' })
+
+  /**
+   * Copies the Discogs collection into the records table. Pass
+   * confirmRemovals to apply a large removal the server held back.
+   */
+  const syncFromDiscogs = useCallback(async (options: { confirmRemovals?: boolean } = {}) => {
+    if (syncRunActive) return
+    syncRunActive = true
+    setSyncStatus({ state: 'running' })
+    try {
+      const res = await fetch('/api/records/sync', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmRemovals: !!options.confirmRemovals }),
+      })
+      const body = (await res.json().catch(() => ({}))) as Partial<SyncResponse> & { error?: string }
+      if (res.status === 501) {
+        setSyncStatus({ state: 'no-token' })
+        return
+      }
+      if (!res.ok) {
+        setSyncStatus({ state: 'error', message: body.error ?? `The server answered ${res.status}.` })
+        return
+      }
+      setSyncStatus({ state: 'done', result: body as SyncResponse })
+      await queryClient.invalidateQueries({ queryKey })
+    } catch (err) {
+      setSyncStatus({ state: 'error', message: err instanceof Error ? err.message : String(err) })
+    } finally {
+      syncRunActive = false
+    }
+  }, [queryClient, queryKey])
+
+  const autoSync = useCallback(() => {
+    if (autoSyncDone || !user) return
+    autoSyncDone = true
+    void syncFromDiscogs()
+  }, [user, syncFromDiscogs])
+
   return {
     records,
+    syncStatus,
+    syncFromDiscogs,
+    autoSync,
     coverStatus,
     fetchCovers,
     loading: query.isPending && !!user,

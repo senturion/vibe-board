@@ -787,6 +787,7 @@ create table public.records (
   released integer,
   folder text,
   discogs_release_id bigint,
+  discogs_instance_id bigint,
   media_condition text,
   sleeve_condition text,
   notes text,
@@ -802,6 +803,7 @@ create table public.records (
 );
 
 create index records_user_id_idx on public.records (user_id);
+create unique index records_user_instance_key on public.records (user_id, discogs_instance_id);
 
 alter table public.records enable row level security;
 
