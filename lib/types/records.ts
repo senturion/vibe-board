@@ -53,3 +53,28 @@ export interface SyncResponse {
   /** Removals held back because they were more than half the list. */
   removalHeld?: number
 }
+
+/** Changes to one record; a field left out stays as it is, null clears it. */
+export interface RecordEdit {
+  artist?: string
+  title?: string
+  label?: string | null
+  catalogNumber?: string | null
+  format?: string | null
+  released?: number | null
+  folder?: string | null
+  /** 0 or null clears the rating. */
+  rating?: number | null
+  mediaCondition?: string | null
+  sleeveCondition?: string | null
+  notes?: string | null
+  purchasePrice?: number | null
+  purchaseCurrency?: string | null
+}
+
+/** Choices for editing synced records, from the owner's Discogs account. Null where Discogs takes free text. */
+export interface RecordEditOptions {
+  folders: string[]
+  mediaConditions: string[] | null
+  sleeveConditions: string[] | null
+}

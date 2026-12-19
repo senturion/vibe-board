@@ -1,12 +1,13 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Disc3, Search, Upload, X, ExternalLink, Trash2, Loader2, RefreshCw } from 'lucide-react'
+import { Disc3, Search, Upload, X, ExternalLink, Trash2, Loader2, RefreshCw, Pencil } from 'lucide-react'
 import { needsCover, useRecords, type CoverStatus, type SyncStatus } from '@/hooks/useRecords'
 import { parseCollectionCsv, RecordImportError, searchRecords, sortRecords } from '@/lib/records'
-import type { RecordSortBy, VinylRecord } from '@/lib/types'
+import type { RecordEdit, RecordSortBy, VinylRecord } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { LoadingState } from '@/components/ui/EmptyState'
+import { RecordEditForm } from './RecordEditForm'
 
 const NO_FOLDER = '__none__'
 
@@ -19,7 +20,7 @@ const SORT_OPTIONS: { id: RecordSortBy; label: string }[] = [
 
 export function RecordsPage() {
   const {
-    records, loading, error, importRecords, deleteRecord,
+    records, loading, error, importRecords, deleteRecord, updateRecord,
     coverStatus, fetchCovers, syncStatus, syncFromDiscogs, autoSync,
   } = useRecords()
   const [query, setQuery] = useState('')
@@ -55,6 +56,8 @@ export function RecordsPage() {
       return a.localeCompare(b)
     })
   }, [records])
+
+  const knownFolders = useMemo(() => folders.map(([key]) => key).filter(k => k !== NO_FOLDER), [folders])
 
   const visible = useMemo(() => {
     const inFolder = folder === null
@@ -230,6 +233,8 @@ export function RecordsPage() {
                 open={openId === record.id}
                 onToggle={() => setOpenId(openId === record.id ? null : record.id)}
                 onDelete={() => handleDelete(record)}
+                onSave={async edit => { await updateRecord(record.id, edit) }}
+                knownFolders={knownFolders}
               />
             ))}
           </ul>
@@ -367,12 +372,18 @@ function FolderChip({ label, count, active, onClick }: { label: string; count: n
   )
 }
 
-function RecordRow({ record, open, onToggle, onDelete }: {
+function RecordRow({ record, open, onToggle, onDelete, onSave, knownFolders }: {
   record: VinylRecord
   open: boolean
   onToggle: () => void
   onDelete: () => void
+  onSave: (edit: RecordEdit) => Promise<void>
+  knownFolders: string[]
 }) {
+  const [editing, setEditing] = useState(false)
+  // Closing the row ends editing.
+  if (!open && editing) setEditing(false)
+
   const details: [string, string | undefined][] = [
     ['Label', record.label],
     ['Catalogue #', record.catalogNumber],
@@ -413,6 +424,18 @@ function RecordRow({ record, open, onToggle, onDelete }: {
         <div className="px-4 sm:px-6 pb-4 flex flex-col sm:flex-row gap-4">
           {record.coverUrl && <Cover src={record.coverUrl} size={200} />}
           <div className="min-w-0 flex-1">
+            {editing ? (
+              <RecordEditForm
+                record={record}
+                knownFolders={knownFolders}
+                onSave={async edit => {
+                  await onSave(edit)
+                  setEditing(false)
+                }}
+                onCancel={() => setEditing(false)}
+              />
+            ) : (
+            <>
             <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[12px]">
               {details.filter(([, v]) => v).map(([k, v]) => (
                 <div key={k} className="contents">
@@ -433,12 +456,20 @@ function RecordRow({ record, open, onToggle, onDelete }: {
                 </a>
               )}
               <button
+                onClick={() => setEditing(true)}
+                className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                <Pencil size={12} /> Edit
+              </button>
+              <button
                 onClick={onDelete}
                 className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-red-400 transition-colors"
               >
                 <Trash2 size={12} /> Remove
               </button>
             </div>
+            </>
+            )}
           </div>
         </div>
       )}
