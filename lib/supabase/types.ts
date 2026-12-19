@@ -830,6 +830,72 @@ export type Database = {
         }
         Relationships: []
       }
+      records: {
+        Row: {
+          added_at: string
+          artist: string
+          catalog_number: string | null
+          created_at: string
+          discogs_release_id: number | null
+          folder: string | null
+          format: string | null
+          id: string
+          label: string | null
+          media_condition: string | null
+          notes: string | null
+          purchase_currency: string | null
+          purchase_price: number | null
+          rating: number | null
+          released: number | null
+          sleeve_condition: string | null
+          title: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          added_at?: string
+          artist: string
+          catalog_number?: string | null
+          created_at?: string
+          discogs_release_id?: number | null
+          folder?: string | null
+          format?: string | null
+          id?: string
+          label?: string | null
+          media_condition?: string | null
+          notes?: string | null
+          purchase_currency?: string | null
+          purchase_price?: number | null
+          rating?: number | null
+          released?: number | null
+          sleeve_condition?: string | null
+          title: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          added_at?: string
+          artist?: string
+          catalog_number?: string | null
+          created_at?: string
+          discogs_release_id?: number | null
+          folder?: string | null
+          format?: string | null
+          id?: string
+          label?: string | null
+          media_condition?: string | null
+          notes?: string | null
+          purchase_currency?: string | null
+          purchase_price?: number | null
+          rating?: number | null
+          released?: number | null
+          sleeve_condition?: string | null
+          title?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       routine_completions: {
         Row: {
           completed_at: string

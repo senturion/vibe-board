@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Sun, Columns3, Target, Flag, BookOpen, MoreHorizontal, ListChecks, Timer, Activity, Settings, X } from 'lucide-react'
+import { Sun, Columns3, Target, Flag, BookOpen, MoreHorizontal, ListChecks, Timer, Activity, Disc3, Settings, X } from 'lucide-react'
 import { useNavigation } from '@/contexts/NavigationContext'
 import { ViewId } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -19,6 +19,7 @@ const MORE_ITEMS: { id: ViewId; icon: React.ComponentType<{ size?: number }>; la
   { id: 'routines', icon: ListChecks, label: 'Routines' },
   { id: 'focus', icon: Timer, label: 'Focus' },
   { id: 'activity', icon: Activity, label: 'Activity' },
+  { id: 'records', icon: Disc3, label: 'Records' },
 ]
 
 interface BottomTabBarProps {

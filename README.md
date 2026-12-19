@@ -61,8 +61,13 @@ Set them in `.env.local` for local work and in the Vercel dashboard for producti
 
 - `2026-05-04-mcp-oauth.sql` adds the tables the MCP sign-in flow uses.
 - `2026-11-15-indexes.sql` adds indexes. It changes no data and is safe to run more than once.
+- `2026-12-19-records.sql` adds the `records` table for the vinyl collection. Run it before deploying this version: backups include records and fail if the table is missing.
 
 Turn off new signups in Supabase (Authentication → Sign In / Up). The app has no signup page, but the Supabase API would still accept one.
+
+## Records
+
+The Records view lists a vinyl collection, with search (every word must match the artist, title, label, catalogue number, format, folder, notes or year), folder filters and sorting. **Import CSV** reads a collection export from Discogs or Plastic. Importing the same file again adds only records not already there, matched on Discogs release id, or artist and title when there is none. The year shown is the year of that pressing, as Discogs records it, not the album's original release.
 
 ## Claude MCP connector
 

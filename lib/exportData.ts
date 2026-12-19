@@ -27,6 +27,7 @@ export const EXPORT_TABLES = [
   'routine_item_completions',
   'journal_prompts',
   'journal_entries',
+  'records',
   'focus_settings',
   'focus_sessions',
   'work_locations',
