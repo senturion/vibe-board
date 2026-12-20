@@ -1,12 +1,14 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Disc3, Search, Upload, X, ExternalLink, Trash2, Loader2, RefreshCw, Pencil } from 'lucide-react'
+import { Disc3, Search, Upload, X, ExternalLink, Trash2, Loader2, RefreshCw, Pencil, Shuffle, LayoutGrid, List } from 'lucide-react'
 import { needsCover, useRecords, type CoverStatus, type SyncStatus } from '@/hooks/useRecords'
 import { parseCollectionCsv, RecordImportError, searchRecords, sortRecords } from '@/lib/records'
 import type { RecordEdit, RecordSortBy, VinylRecord } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { LoadingState } from '@/components/ui/EmptyState'
+import { Modal } from '@/components/ui/Modal'
+import { useLocalStorage } from '@/hooks/useLocalStorage'
 import { RecordEditForm } from './RecordEditForm'
 
 const NO_FOLDER = '__none__'
@@ -27,6 +29,9 @@ export function RecordsPage() {
   const [folder, setFolder] = useState<string | null>(null)
   const [sortBy, setSortBy] = useState<RecordSortBy>('artist')
   const [openId, setOpenId] = useState<string | null>(null)
+  const [view, setView] = useLocalStorage<'wall' | 'list'>('records-view', 'wall')
+  // The record shown in the modal: opened from the wall, or picked by shuffle.
+  const [shownId, setShownId] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
   const [importMessage, setImportMessage] = useState<{ text: string; isError: boolean } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -66,6 +71,15 @@ export function RecordsPage() {
     return sortRecords(searchRecords(inFolder, query), sortBy)
   }, [records, folder, query, sortBy])
 
+  const shown = shownId ? records.find(r => r.id === shownId) : undefined
+
+  /** Opens a random record from those showing, never the one already open. */
+  const shuffle = () => {
+    const pool = visible.length > 1 ? visible.filter(r => r.id !== shownId) : visible
+    if (pool.length === 0) return
+    setShownId(pool[Math.floor(Math.random() * pool.length)].id)
+  }
+
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -93,6 +107,7 @@ export function RecordsPage() {
       : `Remove ${record.artist} – ${record.title} from your collection?`
     if (!window.confirm(question)) return
     setOpenId(null)
+    setShownId(null)
     await deleteRecord(record.id)
   }
 
@@ -161,8 +176,8 @@ export function RecordsPage() {
       {/* Search, folders and sort */}
       {records.length > 0 && (
         <div className="px-4 sm:px-6 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-secondary)] space-y-3">
-          <div className="flex gap-2">
-            <div className="relative flex-1">
+          <div className="flex flex-wrap sm:flex-nowrap gap-2">
+            <div className="relative basis-full sm:basis-0 sm:flex-1">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />
               <input
                 type="search"
@@ -177,12 +192,26 @@ export function RecordsPage() {
               value={sortBy}
               onChange={e => setSortBy(e.target.value as RecordSortBy)}
               aria-label="Sort by"
-              className="bg-[var(--bg-tertiary)] border border-[var(--border)] px-2 py-2 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              className="flex-1 sm:flex-none bg-[var(--bg-tertiary)] border border-[var(--border)] px-2 py-2 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
             >
               {SORT_OPTIONS.map(o => (
                 <option key={o.id} value={o.id}>{o.label}</option>
               ))}
             </select>
+            <div className="flex border border-[var(--border)]" role="group" aria-label="View">
+              <ViewButton label="Cover wall" active={view === 'wall'} onClick={() => setView('wall')}><LayoutGrid size={14} /></ViewButton>
+              <ViewButton label="List" active={view === 'list'} onClick={() => setView('list')}><List size={14} /></ViewButton>
+            </div>
+            <button
+              onClick={shuffle}
+              disabled={visible.length === 0}
+              title="Pick a record at random"
+              aria-label="Shuffle"
+              className="flex items-center gap-2 px-3 py-2 bg-[var(--accent)] text-[var(--bg-primary)] text-[11px] uppercase tracking-[0.1em] font-medium hover:bg-[var(--accent-muted)] transition-colors disabled:opacity-60"
+            >
+              <Shuffle size={14} />
+              Shuffle
+            </button>
           </div>
           {folders.length > 1 && (
             <div className="flex gap-1 flex-wrap">
@@ -224,6 +253,8 @@ export function RecordsPage() {
           </div>
         ) : visible.length === 0 ? (
           <p className="p-6 text-center text-[13px] text-[var(--text-tertiary)]">No records match.</p>
+        ) : view === 'wall' ? (
+          <RecordWall records={visible} onOpen={setShownId} />
         ) : (
           <ul className="divide-y divide-[var(--border-subtle)]">
             {visible.map(record => (
@@ -245,6 +276,38 @@ export function RecordsPage() {
           </p>
         )}
       </div>
+
+      <Modal
+        isOpen={!!shown}
+        onClose={() => setShownId(null)}
+        title={shown?.title}
+        description={shown?.artist}
+        size="xl"
+        className="max-h-[90vh] overflow-y-auto mx-3"
+      >
+        {shown && (
+          <>
+            <RecordDetails
+              key={shown.id}
+              record={shown}
+              coverSize={260}
+              knownFolders={knownFolders}
+              onDelete={() => handleDelete(shown)}
+              onSave={async edit => { await updateRecord(shown.id, edit) }}
+            />
+            {visible.length > 1 && (
+              <div className="flex justify-end mt-4 pt-3 border-t border-[var(--border-subtle)]">
+                <button
+                  onClick={shuffle}
+                  className="flex items-center gap-2 text-[12px] text-[var(--accent)] hover:underline"
+                >
+                  <Shuffle size={13} /> Shuffle again
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </Modal>
     </div>
   )
 }
@@ -324,34 +387,20 @@ function CoverStatusLine({ status, onRetry }: { status: CoverStatus; onRetry: ()
   )
 }
 
-function Cover({ src, size, className }: { src?: string; size: number; className?: string }) {
-  const [failed, setFailed] = useState(false)
-  if (!src || failed) {
-    return (
-      <div
-        className={cn('flex items-center justify-center bg-[var(--bg-tertiary)] text-[var(--text-tertiary)] shrink-0', className)}
-        style={{ width: size, height: size }}
-        aria-hidden
-      >
-        <Disc3 size={Math.round(size * 0.45)} />
-      </div>
-    )
-  }
+function ViewButton({ label, active, onClick, children }: { label: string; active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    // Discogs images come straight from its CDN; Next's image optimiser would
-    // only add a server round trip for a thumbnail this small.
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt=""
-      width={size}
-      height={size}
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className={cn('object-cover bg-[var(--bg-tertiary)] shrink-0', className)}
-      style={{ width: size, height: size }}
-    />
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      aria-label={label}
+      title={label}
+      className={cn(
+        'px-2.5 transition-colors',
+        active ? 'bg-[var(--bg-tertiary)] text-[var(--text-primary)]' : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]',
+      )}
+    >
+      {children}
+    </button>
   )
 }
 
@@ -380,25 +429,6 @@ function RecordRow({ record, open, onToggle, onDelete, onSave, knownFolders }: {
   onSave: (edit: RecordEdit) => Promise<void>
   knownFolders: string[]
 }) {
-  const [editing, setEditing] = useState(false)
-  // Closing the row ends editing.
-  if (!open && editing) setEditing(false)
-
-  const details: [string, string | undefined][] = [
-    ['Label', record.label],
-    ['Catalogue #', record.catalogNumber],
-    ['Format', record.format],
-    ['Folder', record.folder],
-    ['Media', record.mediaCondition],
-    ['Sleeve', record.sleeveCondition],
-    ['Rating', record.rating ? `${record.rating}/5` : undefined],
-    ['Paid', record.purchasePrice !== undefined
-      ? `${record.purchasePrice.toFixed(2)}${record.purchaseCurrency ? ` ${record.purchaseCurrency}` : ''}`
-      : undefined],
-    ['Added', new Date(record.addedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })],
-    ['Notes', record.notes],
-  ]
-
   return (
     <li>
       <button
@@ -421,21 +451,57 @@ function RecordRow({ record, open, onToggle, onDelete, onSave, knownFolders }: {
         )}
       </button>
       {open && (
-        <div className="px-4 sm:px-6 pb-4 flex flex-col sm:flex-row gap-4">
-          {record.coverUrl && <Cover src={record.coverUrl} size={200} />}
-          <div className="min-w-0 flex-1">
-            {editing ? (
-              <RecordEditForm
-                record={record}
-                knownFolders={knownFolders}
-                onSave={async edit => {
-                  await onSave(edit)
-                  setEditing(false)
-                }}
-                onCancel={() => setEditing(false)}
-              />
-            ) : (
-            <>
+        <div className="px-4 sm:px-6 pb-4">
+          <RecordDetails record={record} onDelete={onDelete} onSave={onSave} knownFolders={knownFolders} />
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** Cover, details and actions of one record, with its edit form. */
+function RecordDetails({ record, onDelete, onSave, knownFolders, coverSize = 200 }: {
+  record: VinylRecord
+  onDelete: () => void
+  onSave: (edit: RecordEdit) => Promise<void>
+  knownFolders: string[]
+  coverSize?: number
+}) {
+  // The modal keys this by record, so a shuffle starts out of edit mode.
+  const [editing, setEditing] = useState(false)
+
+  const details: [string, string | undefined][] = [
+    ['Year', record.released?.toString()],
+    ['Label', record.label],
+    ['Catalogue #', record.catalogNumber],
+    ['Format', record.format],
+    ['Folder', record.folder],
+    ['Media', record.mediaCondition],
+    ['Sleeve', record.sleeveCondition],
+    ['Rating', record.rating ? `${'★'.repeat(record.rating)}${'☆'.repeat(5 - record.rating)}` : undefined],
+    ['Paid', record.purchasePrice !== undefined
+      ? `${record.purchasePrice.toFixed(2)}${record.purchaseCurrency ? ` ${record.purchaseCurrency}` : ''}`
+      : undefined],
+    ['Added', new Date(record.addedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })],
+    ['Notes', record.notes],
+  ]
+
+  return (
+    <div className="flex flex-col sm:flex-row gap-4">
+      {record.coverUrl && <Cover src={record.coverUrl} size={coverSize} className="self-center sm:self-start" />}
+      <div className="min-w-0 flex-1">
+        {editing ? (
+          <RecordEditForm
+            record={record}
+            knownFolders={knownFolders}
+            onSave={async edit => {
+              await onSave(edit)
+              setEditing(false)
+            }}
+            onCancel={() => setEditing(false)}
+          />
+        ) : (
+          <>
             <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[12px]">
               {details.filter(([, v]) => v).map(([k, v]) => (
                 <div key={k} className="contents">
@@ -444,7 +510,7 @@ function RecordRow({ record, open, onToggle, onDelete, onSave, knownFolders }: {
                 </div>
               ))}
             </dl>
-            <div className="flex items-center gap-4 mt-3">
+            <div className="flex flex-wrap items-center gap-4 mt-3">
               {record.discogsReleaseId !== undefined && (
                 <a
                   href={`https://www.discogs.com/release/${record.discogsReleaseId}`}
@@ -468,11 +534,67 @@ function RecordRow({ record, open, onToggle, onDelete, onSave, knownFolders }: {
                 <Trash2 size={12} /> Remove
               </button>
             </div>
-            </>
-            )}
-          </div>
-        </div>
-      )}
-    </li>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Covers in a grid; choosing one opens it. */
+function RecordWall({ records, onOpen }: { records: VinylRecord[]; onOpen: (id: string) => void }) {
+  return (
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-4 gap-y-5 p-4 sm:p-6">
+      {records.map(record => (
+        <li key={record.id}>
+          <button
+            onClick={() => onOpen(record.id)}
+            className="group block w-full text-left"
+            title={`${record.artist} – ${record.title}${record.released ? ` (${record.released})` : ''}`}
+          >
+            <Cover
+              src={record.coverUrl ?? record.coverThumbUrl}
+              fill
+              className="shadow-md shadow-black/20 transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-lg group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)]"
+            />
+            <p className="mt-2 text-[13px] leading-tight text-[var(--text-primary)] truncate">{record.title}</p>
+            <p className="text-[12px] leading-tight text-[var(--text-secondary)] truncate">{record.artist}</p>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Cover({ src, size, fill, className }: { src?: string; size?: number; fill?: boolean; className?: string }) {
+  const [failed, setFailed] = useState(false)
+  const style = fill ? undefined : { width: size, height: size }
+  const box = fill ? 'w-full aspect-square' : ''
+  if (!src || failed) {
+    return (
+      <div
+        className={cn('flex items-center justify-center bg-[var(--bg-tertiary)] text-[var(--text-tertiary)] shrink-0', box, className)}
+        style={style}
+        aria-hidden
+      >
+        <Disc3 size={fill ? 40 : Math.round((size ?? 44) * 0.45)} />
+      </div>
+    )
+  }
+  return (
+    // Discogs images come straight from its CDN; Next's image optimiser would
+    // only add a server round trip.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      width={fill ? undefined : size}
+      height={fill ? undefined : size}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={cn('object-cover bg-[var(--bg-tertiary)] shrink-0', box, className)}
+      style={style}
+    />
   )
 }
