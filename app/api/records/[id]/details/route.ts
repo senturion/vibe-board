@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { describeAppleLookup, fetchDiscogsDetails, findAppleMusicAlbum } from '@/lib/releaseDetails'
+import { describeAppleLookup, describeDiscogsLookup, findAppleMusicAlbum, lookupDiscogsDetails } from '@/lib/releaseDetails'
 import type { RecordExtraDetails } from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
@@ -29,14 +29,14 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (!row) return NextResponse.json({ error: 'Record not found.' }, { status: 404, headers: { 'Cache-Control': 'private, no-store' } })
 
   const token = process.env.DISCOGS_TOKEN?.trim()
-  const [discogs, apple] = await Promise.all([
-    token && row.discogs_release_id
-      ? fetchDiscogsDetails(row.discogs_release_id, token).catch(() => null)
-      : Promise.resolve(null),
+  const [discogsLookup, apple] = await Promise.all([
+    lookupDiscogsDetails(row.discogs_release_id, token),
     findAppleMusicAlbum(row.artist, row.title),
   ])
+  const discogs = discogsLookup.details
 
-  // One line per lookup, so the Vercel logs show what Apple matched and why it missed.
+  // One line per lookup, so the Vercel logs show what came back and why anything is missing.
+  console.log(describeDiscogsLookup(row.artist, row.title, row.discogs_release_id, discogsLookup))
   console.log(describeAppleLookup(row.artist, row.title, apple))
 
   const details: RecordExtraDetails = {

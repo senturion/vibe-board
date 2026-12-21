@@ -37,19 +37,24 @@ export function toTracks(list: DiscogsTrack[] | undefined): RecordTrack[] {
   return out
 }
 
+export type DiscogsDetails = Omit<RecordExtraDetails, 'appleMusicUrl' | 'appleMusicExact'>
+
 export async function fetchDiscogsDetails(
   releaseId: number,
   token: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<Omit<RecordExtraDetails, 'appleMusicUrl' | 'appleMusicExact'>> {
+  /** Filled with why the original year could not be read, for the log. */
+  notes: { masterFailure?: string } = {},
+): Promise<DiscogsDetails> {
   const release = await discogsGet<DiscogsRelease>(`/releases/${releaseId}`, token, fetchImpl)
   let originalYear: number | undefined
   if (release.master_id) {
     try {
       const master = await discogsGet<{ year?: number }>(`/masters/${release.master_id}`, token, fetchImpl)
       if (master.year && master.year > 0) originalYear = master.year
-    } catch {
+    } catch (err) {
       // The original year is a nicety; the rest still shows.
+      notes.masterFailure = err instanceof Error ? err.message : String(err)
     }
   }
   const rating = release.community?.rating
@@ -67,6 +72,54 @@ export async function fetchDiscogsDetails(
         }
       : undefined,
   }
+}
+
+/** What one Discogs details lookup did, for the server log. */
+export interface DiscogsLookup {
+  details: DiscogsDetails | null
+  /** Why nothing was asked: no token, or a record imported without a Discogs release. */
+  skipped?: string
+  /** Why the release could not be read. */
+  failure?: string
+  /** Why the original year (from the master release) could not be read. */
+  masterFailure?: string
+  ms: number
+}
+
+/** The release's details from Discogs, with what happened, never throwing. */
+export async function lookupDiscogsDetails(
+  releaseId: number | null | undefined,
+  token: string | undefined,
+  fetchImpl: typeof fetch = fetch,
+): Promise<DiscogsLookup> {
+  const started = Date.now()
+  if (!token) return { details: null, skipped: 'DISCOGS_TOKEN is not set', ms: 0 }
+  if (!releaseId) return { details: null, skipped: 'the record has no Discogs release', ms: 0 }
+  const notes: { masterFailure?: string } = {}
+  try {
+    const details = await fetchDiscogsDetails(releaseId, token, fetchImpl, notes)
+    return { details, masterFailure: notes.masterFailure, ms: Date.now() - started }
+  } catch (err) {
+    return { details: null, failure: err instanceof Error ? err.message : String(err), ms: Date.now() - started }
+  }
+}
+
+/** One log line for a Discogs lookup: what came back, or why not. */
+export function describeDiscogsLookup(artist: string, title: string, releaseId: number | null | undefined, lookup: DiscogsLookup): string {
+  const asked = `"${artist} – ${title}"${releaseId ? ` (release ${releaseId})` : ''}`
+  if (lookup.skipped) return `[discogs] skipped ${asked}: ${lookup.skipped}`
+  if (!lookup.details) return `[discogs] failed ${asked}: ${lookup.failure} (${lookup.ms} ms)`
+  const d = lookup.details
+  const tracks = (d.tracklist ?? []).filter(t => !t.heading).length
+  const tags = new Set([...(d.genres ?? []), ...(d.styles ?? [])]).size
+  const parts = [
+    `${tracks} track${tracks === 1 ? '' : 's'}`,
+    `${tags} tag${tags === 1 ? '' : 's'}`,
+    d.country ? `country ${d.country}` : 'no country',
+    d.originalYear ? `first released ${d.originalYear}` : lookup.masterFailure ? `original year not read: ${lookup.masterFailure}` : 'no original year',
+    d.community ? `${d.community.have} have` : 'no community counts',
+  ]
+  return `[discogs] found ${asked}: ${parts.join(', ')} (${lookup.ms} ms)`
 }
 
 // --- Apple Music ---
