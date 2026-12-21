@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { fetchDiscogsDetails, findAppleMusicAlbum } from '@/lib/releaseDetails'
+import { describeAppleLookup, fetchDiscogsDetails, findAppleMusicAlbum } from '@/lib/releaseDetails'
 import type { RecordExtraDetails } from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
@@ -35,6 +35,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       : Promise.resolve(null),
     findAppleMusicAlbum(row.artist, row.title),
   ])
+
+  // One line per lookup, so the Vercel logs show what Apple matched and why it missed.
+  console.log(describeAppleLookup(row.artist, row.title, apple))
 
   const details: RecordExtraDetails = {
     ...(discogs ?? {}),

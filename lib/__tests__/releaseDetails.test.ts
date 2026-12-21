@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { appleMusicSearchUrl, fetchDiscogsDetails, findAppleMusicAlbum, normalizeTitle, sameArtist, titleFit, toTracks } from '../releaseDetails'
+import { appleMusicSearchUrl, describeAppleLookup, fetchDiscogsDetails, findAppleMusicAlbum, normalizeTitle, sameArtist, titleFit, toTracks } from '../releaseDetails'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
@@ -61,8 +61,9 @@ describe('findAppleMusicAlbum', () => {
       { artistName: 'Portishead', collectionName: 'Dummy (Live)', collectionViewUrl: 'https://music.apple.com/ca/album/x/1?uo=4' },
       { artistName: 'Portishead', collectionName: 'Dummy', collectionViewUrl: 'https://music.apple.com/ca/album/dummy/1440656131?uo=4' },
     ] }))
-    expect(await findAppleMusicAlbum('Portishead', 'Dummy', fetchImpl as unknown as typeof fetch)).toEqual({
+    expect(await findAppleMusicAlbum('Portishead', 'Dummy', fetchImpl as unknown as typeof fetch)).toMatchObject({
       url: 'https://music.apple.com/ca/album/dummy/1440656131', exact: true,
+      foundBy: 'artist and title', matched: 'Portishead – Dummy', searches: 1,
     })
     expect(String((fetchImpl.mock.calls[0] as unknown[])[0])).toContain('country=ca')
   })
@@ -83,8 +84,8 @@ describe('findAppleMusicAlbum', () => {
 
   it('falls back to a search when nothing matches or the lookup fails', async () => {
     const other = vi.fn(async () => json({ results: [{ artistName: 'Someone Else', collectionName: 'Dummy', collectionViewUrl: 'https://music.apple.com/x' }] }))
-    expect(await findAppleMusicAlbum('Portishead', 'Dummy', other as unknown as typeof fetch)).toEqual({
-      url: appleMusicSearchUrl('Portishead', 'Dummy'), exact: false,
+    expect(await findAppleMusicAlbum('Portishead', 'Dummy', other as unknown as typeof fetch)).toMatchObject({
+      url: appleMusicSearchUrl('Portishead', 'Dummy'), exact: false, searches: 3,
     })
     const broken = vi.fn(async () => { throw new Error('offline') })
     expect((await findAppleMusicAlbum('Portishead', 'Dummy', broken as unknown as typeof fetch)).exact).toBe(false)
@@ -145,8 +146,8 @@ describe('findAppleMusicAlbum, when the first search misses', () => {
       ] })
       return json({ results: [] })
     })
-    expect(await findAppleMusicAlbum('Beastie Boys', 'Hello Nasty', fetchImpl as unknown as typeof fetch)).toEqual({
-      url: 'https://music.apple.com/ca/album/hello-nasty/3', exact: true,
+    expect(await findAppleMusicAlbum('Beastie Boys', 'Hello Nasty', fetchImpl as unknown as typeof fetch)).toMatchObject({
+      url: 'https://music.apple.com/ca/album/hello-nasty/3', exact: true, foundBy: 'artist albums', searches: 3,
     })
     expect(calls).toHaveLength(4)
     expect(calls[1]).toContain('attribute=albumTerm')
@@ -159,7 +160,22 @@ describe('findAppleMusicAlbum, when the first search misses', () => {
     await findAppleMusicAlbum('Portishead', 'Dummy', found as unknown as typeof fetch)
     expect(found).toHaveBeenCalledTimes(1)
     const limited = vi.fn(async () => new Response('', { status: 429 }))
-    expect((await findAppleMusicAlbum('Portishead', 'Dummy', limited as unknown as typeof fetch)).exact).toBe(false)
+    expect(await findAppleMusicAlbum('Portishead', 'Dummy', limited as unknown as typeof fetch)).toMatchObject({
+      exact: false, searches: 1, failure: 'Apple answered 429 (rate limited)',
+    })
     expect(limited).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('describeAppleLookup', () => {
+  it('says what was found and how, what was missed, and why it stopped', () => {
+    expect(describeAppleLookup('Beastie Boys', 'Hello Nasty', {
+      url: 'https://music.apple.com/ca/album/hello-nasty/3', exact: true, foundBy: 'artist albums',
+      matched: 'Beastie Boys – Hello Nasty (Remastered)', searches: 3, ms: 812,
+    })).toBe('[apple-music] found "Beastie Boys – Hello Nasty" by artist albums: "Beastie Boys – Hello Nasty (Remastered)" https://music.apple.com/ca/album/hello-nasty/3 (3 searches, 812 ms)')
+    expect(describeAppleLookup('Johnny Cash', 'Early Singles', { url: 'x', exact: false, searches: 3, ms: 900 }))
+      .toBe('[apple-music] not found "Johnny Cash – Early Singles"; linking to a search (3 searches, 900 ms)')
+    expect(describeAppleLookup('Nas', 'Illmatic', { url: 'x', exact: false, searches: 1, failure: 'Apple answered 429 (rate limited)', ms: 40 }))
+      .toBe('[apple-music] stopped "Nas – Illmatic": Apple answered 429 (rate limited); linking to a search (1 search, 40 ms)')
   })
 })

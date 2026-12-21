@@ -184,7 +184,7 @@ const ITUNES = 'https://itunes.apple.com'
 
 async function itunes(path: string, fetchImpl: typeof fetch): Promise<ITunesAlbum[]> {
   const res = await fetchImpl(`${ITUNES}${path}&country=${APPLE_STOREFRONT}`, { cache: 'no-store' })
-  if (!res.ok) throw new Error(`Apple answered ${res.status}`)
+  if (!res.ok) throw new Error(res.status === 429 ? 'Apple answered 429 (rate limited)' : `Apple answered ${res.status}`)
   return ((await res.json()) as { results?: ITunesAlbum[] }).results ?? []
 }
 
@@ -194,36 +194,70 @@ async function itunes(path: string, fetchImpl: typeof fetch): Promise<ITunesAlbu
  * alone; the artist's whole album list. Only a match on both artist and title
  * counts; otherwise a search link, so the link never opens a different album.
  */
+/** What one Apple Music lookup did, for the server log. */
+export interface AppleMusicLookup {
+  url: string
+  exact: boolean
+  /** The search that found the album, when one did. */
+  foundBy?: 'artist and title' | 'title' | 'artist albums'
+  /** The album Apple returned, as Apple names it and its artist. */
+  matched?: string
+  /** Searches made, of the three; each is one request, the last up to three. */
+  searches: number
+  /** Why it stopped early: Apple refused or could not be reached. */
+  failure?: string
+  ms: number
+}
+
 export async function findAppleMusicAlbum(
   artist: string,
   title: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ url: string; exact: boolean }> {
-  const fallback = { url: appleMusicSearchUrl(artist, title), exact: false }
+): Promise<AppleMusicLookup> {
+  const started = Date.now()
   const plainTitle = title.replace(/\s*[([][^)\]]*[)\]]/g, '').trim() || title
-  const searches: (() => Promise<ITunesAlbum[]>)[] = [
-    () => itunes(`/search?term=${encodeURIComponent(`${artist} ${title}`)}&entity=album&limit=25`, fetchImpl),
-    () => itunes(`/search?term=${encodeURIComponent(plainTitle)}&attribute=albumTerm&entity=album&limit=50`, fetchImpl),
-    async () => {
+  const searches: [NonNullable<AppleMusicLookup['foundBy']>, () => Promise<ITunesAlbum[]>][] = [
+    ['artist and title', () => itunes(`/search?term=${encodeURIComponent(`${artist} ${title}`)}&entity=album&limit=25`, fetchImpl)],
+    ['title', () => itunes(`/search?term=${encodeURIComponent(plainTitle)}&attribute=albumTerm&entity=album&limit=50`, fetchImpl)],
+    ['artist albums', async () => {
       const artists = (await itunes(`/search?term=${encodeURIComponent(artist)}&entity=musicArtist&limit=10`, fetchImpl))
         .filter(a => a.artistId && sameArtist(artist, a.artistName ?? ''))
         .slice(0, 2)
       const lists = await Promise.all(artists.map(a => itunes(`/lookup?id=${a.artistId}&entity=album&limit=200`, fetchImpl)))
       return lists.flat().filter(a => a.wrapperType === 'collection')
-    },
+    }],
   ]
-  for (const search of searches) {
+  const miss = (made: number, failure?: string): AppleMusicLookup => ({
+    url: appleMusicSearchUrl(artist, title), exact: false, searches: made, failure, ms: Date.now() - started,
+  })
+  for (const [index, [name, search]] of searches.entries()) {
     try {
       const match = pickAlbum(artist, title, await search())
       if (match?.collectionViewUrl) {
         const url = new URL(match.collectionViewUrl)
         url.searchParams.delete('uo') // affiliate tracking
-        return { url: url.toString(), exact: true }
+        return {
+          url: url.toString(),
+          exact: true,
+          foundBy: name,
+          matched: `${match.artistName} – ${match.collectionName}`,
+          searches: index + 1,
+          ms: Date.now() - started,
+        }
       }
-    } catch {
+    } catch (err) {
       // Rate limited or unreachable: a later search will not do better.
-      return fallback
+      return miss(index + 1, err instanceof Error ? err.message : String(err))
     }
   }
-  return fallback
+  return miss(searches.length)
+}
+
+/** One log line for a lookup: what was asked, and what Apple gave or why not. */
+export function describeAppleLookup(artist: string, title: string, lookup: AppleMusicLookup): string {
+  const asked = `"${artist} – ${title}"`
+  const cost = `${lookup.searches} search${lookup.searches === 1 ? '' : 'es'}, ${lookup.ms} ms`
+  if (lookup.exact) return `[apple-music] found ${asked} by ${lookup.foundBy}: "${lookup.matched}" ${lookup.url} (${cost})`
+  if (lookup.failure) return `[apple-music] stopped ${asked}: ${lookup.failure}; linking to a search (${cost})`
+  return `[apple-music] not found ${asked}; linking to a search (${cost})`
 }
