@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/contexts/AuthContext'
@@ -289,18 +289,70 @@ export function useRecordEditOptions(enabled: boolean) {
   })
 }
 
-/** Tracklist, genres and an Apple Music link for one record, loaded when it is opened. */
-export function useRecordExtraDetails(id: string | undefined) {
-  return useQuery({
-    queryKey: ['records', 'details', id],
-    enabled: !!id,
-    staleTime: Infinity,
+// Details kept in the browser, so a record opened before shows them at once.
+// The version changes when the server's answer does (a better Apple Music match).
+const DETAILS_VERSION = 2
+const DETAILS_STORE = `record-details:v${DETAILS_VERSION}:`
+const DETAILS_MAX_AGE = 7 * 24 * 60 * 60 * 1000
+
+function readStoredDetails(id: string): { data: RecordExtraDetails; at: number } | undefined {
+  try {
+    const raw = window.localStorage.getItem(DETAILS_STORE + id)
+    if (!raw) return undefined
+    const stored = JSON.parse(raw) as { data: RecordExtraDetails; at: number }
+    return Date.now() - stored.at < DETAILS_MAX_AGE ? stored : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function storeDetails(id: string, data: RecordExtraDetails) {
+  try {
+    window.localStorage.setItem(DETAILS_STORE + id, JSON.stringify({ data, at: Date.now() }))
+  } catch {
+    // Storage full or blocked: the details still show, they are just fetched again next time.
+  }
+}
+
+/** The query for one record's details, shared by the record window, Now Playing and prefetching. */
+export function recordDetailsQuery(id: string) {
+  return {
+    queryKey: ['records', 'details', id] as const,
+    staleTime: DETAILS_MAX_AGE,
     retry: 1,
     queryFn: async (): Promise<RecordExtraDetails> => {
-      const res = await fetch(`/api/records/${encodeURIComponent(id!)}/details`)
+      const res = await fetch(`/api/records/${encodeURIComponent(id)}/details?v=${DETAILS_VERSION}`)
       const body = (await res.json().catch(() => ({}))) as Partial<RecordExtraDetails> & { error?: string }
       if (!res.ok) throw new Error(body.error ?? `The server answered ${res.status}.`)
-      return body as RecordExtraDetails
+      const details = body as RecordExtraDetails
+      // Only a full answer is kept between visits; a miss may have been Apple's rate limit.
+      if (details.appleMusicExact && details.tracklist) storeDetails(id, details)
+      return details
     },
-  })
+    initialData: () => (typeof window === 'undefined' ? undefined : readStoredDetails(id)?.data),
+    initialDataUpdatedAt: () => (typeof window === 'undefined' ? undefined : readStoredDetails(id)?.at),
+  }
+}
+
+/** Tracklist, genres and an Apple Music link for one record, loaded when it is opened. */
+export function useRecordExtraDetails(id: string | undefined) {
+  return useQuery({ ...recordDetailsQuery(id ?? ''), enabled: !!id })
+}
+
+/**
+ * Starts loading a record's details before it is opened: `start` when the
+ * pointer reaches its cover, `cancel` when it leaves. Only a pointer that
+ * rests a moment loads anything, so sweeping across the wall does not send
+ * a burst of requests to Discogs and Apple, which both limit them.
+ */
+export function usePrefetchRecordDetails(delayMs = 200) {
+  const queryClient = useQueryClient()
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const cancel = useCallback(() => clearTimeout(timer.current), [])
+  const start = useCallback((id: string) => {
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => { void queryClient.prefetchQuery(recordDetailsQuery(id)) }, delayMs)
+  }, [queryClient, delayMs])
+  return { start, cancel }
 }

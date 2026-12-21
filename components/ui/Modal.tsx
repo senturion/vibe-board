@@ -15,6 +15,8 @@ interface ModalProps {
   closeOnEscape?: boolean
   closeOnBackdrop?: boolean
   className?: string
+  /** 'top' keeps the dialog's top edge still while its content grows. */
+  align?: 'center' | 'top'
 }
 
 export function Modal({
@@ -28,6 +30,7 @@ export function Modal({
   closeOnEscape = true,
   closeOnBackdrop = true,
   className,
+  align = 'center',
 }: ModalProps) {
   const handleEscape = useCallback(
     (e: KeyboardEvent) => {
@@ -62,7 +65,7 @@ export function Modal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
+    <div className={cn('fixed inset-0 z-50 flex justify-center', align === 'top' ? 'items-start pt-[4vh]' : 'items-center')}>
       {/* Backdrop */}
       <div
         className="absolute inset-0 bg-black/60 backdrop-blur-sm animate-fade-in"

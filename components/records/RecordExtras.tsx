@@ -1,6 +1,6 @@
 'use client'
 
-import { Music } from 'lucide-react'
+import { Music, Search } from 'lucide-react'
 import type { RecordTrack } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -80,23 +80,36 @@ export function Tags({ tags, dark }: { tags: string[]; dark?: boolean }) {
   )
 }
 
-/** Opens the album on Apple Music, or a search there when the album itself was not found. */
-export function AppleMusicLink({ url, exact, dark }: { url: string; exact: boolean; dark?: boolean }) {
+/**
+ * Opens the album on Apple Music, or a search there when the album itself was
+ * not found. Without a url it is a dimmed placeholder of the same size, so
+ * nothing moves when the link arrives.
+ */
+export function AppleMusicLink({ url, exact, dark }: { url?: string; exact: boolean; dark?: boolean }) {
+  const look = cn(
+    'flex items-center gap-1.5 transition-colors',
+    dark
+      ? 'px-4 py-2 border border-white/30 text-[11px] uppercase tracking-[0.15em] text-white/80 hover:text-white hover:border-white/60'
+      : 'text-[12px] text-[var(--accent)] hover:underline',
+  )
+  const size = dark ? 14 : 12
+  if (!url) {
+    return (
+      <span className={cn(look, 'opacity-40 pointer-events-none')} aria-hidden>
+        <Music size={size} /> Apple Music
+      </span>
+    )
+  }
   return (
     <a
       href={url}
       target="_blank"
       rel="noopener noreferrer"
       title={exact ? 'Open this album in Apple Music' : 'The album was not found exactly; this searches Apple Music'}
-      className={cn(
-        'flex items-center gap-1.5 transition-colors',
-        dark
-          ? 'px-4 py-2 border border-white/30 text-[11px] uppercase tracking-[0.15em] text-white/80 hover:text-white hover:border-white/60'
-          : 'text-[12px] text-[var(--accent)] hover:underline',
-      )}
+      aria-label={exact ? 'Open in Apple Music' : 'Search Apple Music'}
+      className={look}
     >
-      <Music size={dark ? 14 : 12} />
-      {exact ? 'Apple Music' : 'Search Apple Music'}
+      {exact ? <Music size={size} /> : <Search size={size} />} Apple Music
     </a>
   )
 }

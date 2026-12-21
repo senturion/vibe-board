@@ -96,15 +96,103 @@ export function appleMusicSearchUrl(artist: string, title: string): string {
 }
 
 interface ITunesAlbum {
+  wrapperType?: string
   collectionName?: string
   artistName?: string
   collectionViewUrl?: string
+  artistId?: number
+}
+
+/** An artist name for comparing: no accents, punctuation, spaces or leading "the"; "&" and "+" as "and". */
+export function artistKey(s: string): string {
+  return s
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s*\(\d+\)$/, '') // Discogs' "Artist (2)"
+    .replace(/[&+]/g, ' and ')
+    .replace(/^the\s+/, '')
+    .replace(/[^a-z0-9]+/g, '')
 }
 
 /**
- * The album's Apple Music page, found with Apple's public search API. Only
- * a match on both artist and title counts; otherwise a search link, so the
- * link never opens a different album.
+ * Whether Apple's artist is the record's. Also true for one named part of a
+ * joint credit ("MF Doom And Madlib - Madvillain" is Madvillain on Apple).
+ */
+export function sameArtist(ours: string, theirs: string): boolean {
+  const key = artistKey(theirs)
+  if (!key) return false
+  if (artistKey(ours) === key) return true
+  const parts = ours.split(/\s+(?:and|&|\+|-|x|with|feat\.?|featuring)\s+|\s*,\s*|\s*\/\s*/i)
+  return parts.length > 1 && parts.some(p => artistKey(p) === key)
+}
+
+/** Words that name an edition of the same album, not a different one. */
+const EDITION_WORDS = new Set([
+  'deluxe', 'edition', 'remaster', 'remastered', 'anniversary', 'expanded', 'version', 'super', 'bonus',
+  'track', 'tracks', 'special', 'legacy', 'collectors', 'collector', 's', 'reissue', 'mono', 'stereo',
+  'original', 'mix', 'complete', 'definitive', 'the', 'and', 'of', 'with', 'year', 'years', 'th', 'vol',
+])
+const isYear = (w: string) => /^(19|20)\d\d$/.test(w)
+
+/** Extra words that only name an edition. A bare number counts only as a year or beside "anniversary": "Run The Jewels 2" is another album. */
+function onlyEditionWords(extra: string[]): boolean {
+  const anniversary = extra.includes('anniversary')
+  return extra.every(w => EDITION_WORDS.has(w) || isYear(w) || (anniversary && /^\d+$/.test(w)))
+}
+
+/** For comparing: ordinals as numbers ("25th" as "25"), "pt" as "part". */
+const comparable = (t: string) => t.replace(/\b(\d+)(st|nd|rd|th)\b/g, '$1').replace(/\bpt\b/g, 'part')
+
+/**
+ * How well Apple's album title fits the record's: 3 the same as written, 2 the
+ * same apart from edition notes or spacing, 1 the same with only edition words
+ * added on either side ("Thriller 25" and "Thriller (25th Anniversary) [Deluxe
+ * Edition]"). 0 for anything else, and for a live, remixed or otherwise
+ * different recording.
+ */
+export function titleFit(ours: string, theirs: string): number {
+  if (OTHER_RECORDING.test(theirs) && !OTHER_RECORDING.test(ours)) return 0
+  if (normalizeTitle(theirs, false) === normalizeTitle(ours, false)) return 3
+  const a = comparable(normalizeTitle(ours))
+  const b = comparable(normalizeTitle(theirs))
+  if (!a || !b) return 0
+  if (a === b || a.replace(/ /g, '') === b.replace(/ /g, '')) return 2
+  const full = (s: string) => comparable(normalizeTitle(s, false).replace(/\b(ep|single)$/, '').trim())
+  for (const [short, long] of [[a, b], [b, a], [a, full(theirs)], [full(ours), b]]) {
+    if (short && long.startsWith(`${short} `) && onlyEditionWords(long.slice(short.length).trim().split(' '))) return 1
+  }
+  return 0
+}
+
+/** The best album by the record's artist, or undefined when none fits. */
+export function pickAlbum(artist: string, title: string, albums: ITunesAlbum[]): ITunesAlbum | undefined {
+  let best: ITunesAlbum | undefined
+  let bestFit = 0
+  for (const album of albums) {
+    if (!album.collectionViewUrl || !album.collectionName || !sameArtist(artist, album.artistName ?? '')) continue
+    const fit = titleFit(title, album.collectionName)
+    // On a tie the shorter name: the plain album rather than a box set.
+    if (fit > bestFit || (fit > 0 && fit === bestFit && album.collectionName.length < best!.collectionName!.length)) {
+      best = album
+      bestFit = fit
+    }
+  }
+  return best
+}
+
+const ITUNES = 'https://itunes.apple.com'
+
+async function itunes(path: string, fetchImpl: typeof fetch): Promise<ITunesAlbum[]> {
+  const res = await fetchImpl(`${ITUNES}${path}&country=${APPLE_STOREFRONT}`, { cache: 'no-store' })
+  if (!res.ok) throw new Error(`Apple answered ${res.status}`)
+  return ((await res.json()) as { results?: ITunesAlbum[] }).results ?? []
+}
+
+/**
+ * The album's Apple Music page, found with Apple's public search API. Tries,
+ * in turn and until one finds it: the artist and title together; the title
+ * alone; the artist's whole album list. Only a match on both artist and title
+ * counts; otherwise a search link, so the link never opens a different album.
  */
 export async function findAppleMusicAlbum(
   artist: string,
@@ -112,29 +200,30 @@ export async function findAppleMusicAlbum(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ url: string; exact: boolean }> {
   const fallback = { url: appleMusicSearchUrl(artist, title), exact: false }
-  try {
-    const term = encodeURIComponent(`${artist} ${title}`)
-    const res = await fetchImpl(
-      `https://itunes.apple.com/search?term=${term}&entity=album&limit=25&country=${APPLE_STOREFRONT}`,
-      { cache: 'no-store' },
-    )
-    if (!res.ok) return fallback
-    const body = (await res.json()) as { results?: ITunesAlbum[] }
-    const wantArtist = normalizeTitle(artist)
-    const candidates = (body.results ?? []).filter(a => a.collectionViewUrl && normalizeTitle(a.artistName ?? '') === wantArtist)
-    // The same title as written first; then the same album with an edition
-    // note, such as "(Remastered)", but not a live or remixed one.
-    const match =
-      candidates.find(a => normalizeTitle(a.collectionName ?? '', false) === normalizeTitle(title, false)) ??
-      candidates.find(a => {
-        const name = a.collectionName ?? ''
-        return normalizeTitle(name) === normalizeTitle(title) && !(OTHER_RECORDING.test(name) && !OTHER_RECORDING.test(title))
-      })
-    if (!match?.collectionViewUrl) return fallback
-    const url = new URL(match.collectionViewUrl)
-    url.searchParams.delete('uo') // affiliate tracking
-    return { url: url.toString(), exact: true }
-  } catch {
-    return fallback
+  const plainTitle = title.replace(/\s*[([][^)\]]*[)\]]/g, '').trim() || title
+  const searches: (() => Promise<ITunesAlbum[]>)[] = [
+    () => itunes(`/search?term=${encodeURIComponent(`${artist} ${title}`)}&entity=album&limit=25`, fetchImpl),
+    () => itunes(`/search?term=${encodeURIComponent(plainTitle)}&attribute=albumTerm&entity=album&limit=50`, fetchImpl),
+    async () => {
+      const artists = (await itunes(`/search?term=${encodeURIComponent(artist)}&entity=musicArtist&limit=10`, fetchImpl))
+        .filter(a => a.artistId && sameArtist(artist, a.artistName ?? ''))
+        .slice(0, 2)
+      const lists = await Promise.all(artists.map(a => itunes(`/lookup?id=${a.artistId}&entity=album&limit=200`, fetchImpl)))
+      return lists.flat().filter(a => a.wrapperType === 'collection')
+    },
+  ]
+  for (const search of searches) {
+    try {
+      const match = pickAlbum(artist, title, await search())
+      if (match?.collectionViewUrl) {
+        const url = new URL(match.collectionViewUrl)
+        url.searchParams.delete('uo') // affiliate tracking
+        return { url: url.toString(), exact: true }
+      }
+    } catch {
+      // Rate limited or unreachable: a later search will not do better.
+      return fallback
+    }
   }
+  return fallback
 }

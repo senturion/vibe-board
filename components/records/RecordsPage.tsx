@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Disc3, Search, Upload, X, ExternalLink, Trash2, Loader2, RefreshCw, Pencil, Shuffle, LayoutGrid, List, Play } from 'lucide-react'
-import { needsCover, useRecordExtraDetails, useRecords, type CoverStatus, type SyncStatus } from '@/hooks/useRecords'
+import { needsCover, usePrefetchRecordDetails, useRecordExtraDetails, useRecords, type CoverStatus, type SyncStatus } from '@/hooks/useRecords'
 import { parseCollectionCsv, RecordImportError, searchRecords, sortRecords } from '@/lib/records'
 import type { RecordEdit, RecordSortBy, VinylRecord } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -38,6 +38,7 @@ export function RecordsPage() {
   const [importing, setImporting] = useState(false)
   const [importMessage, setImportMessage] = useState<{ text: string; isError: boolean } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const prefetchDetails = usePrefetchRecordDetails()
 
   // Bring the list in line with Discogs once per session.
   useEffect(() => {
@@ -133,6 +134,7 @@ export function RecordsPage() {
           {records.length > 0 && (
             <span className="text-[12px] text-[var(--text-tertiary)] tabular-nums">{records.length}</span>
           )}
+          <HeaderNote sync={syncStatus} covers={coverStatus} />
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -275,6 +277,8 @@ export function RecordsPage() {
                 record={record}
                 open={openId === record.id}
                 onToggle={() => setOpenId(openId === record.id ? null : record.id)}
+                onHover={() => prefetchDetails.start(record.id)}
+                onLeave={prefetchDetails.cancel}
                 onDelete={() => handleDelete(record)}
                 onSave={async edit => { await updateRecord(record.id, edit) }}
                 onPlay={() => play(record.id)}
@@ -293,13 +297,32 @@ export function RecordsPage() {
       <Modal
         isOpen={!!shown}
         onClose={() => setShownId(null)}
-        title={shown?.title}
-        description={shown?.artist}
+        showCloseButton={false}
         size="3xl"
+        align="top"
         className="max-h-[92vh] overflow-y-auto mx-3"
       >
         {shown && (
-          <>
+          <div className="relative sm:p-2" role="dialog" aria-label={`${shown.artist} – ${shown.title}`}>
+            <div className="absolute -top-1 -right-1 sm:top-0 sm:right-0 z-10 flex items-center gap-1 bg-[var(--bg-elevated)]/85">
+              {visible.length > 1 && (
+                <button
+                  onClick={shuffle}
+                  aria-label="Shuffle again"
+                  title="Another record at random"
+                  className="p-2 text-[var(--text-tertiary)] hover:text-[var(--accent)] transition-colors"
+                >
+                  <Shuffle size={16} />
+                </button>
+              )}
+              <button
+                onClick={() => setShownId(null)}
+                aria-label="Close"
+                className="p-2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                <X size={18} />
+              </button>
+            </div>
             <RecordDetails
               key={shown.id}
               record={shown}
@@ -309,17 +332,7 @@ export function RecordsPage() {
               onSave={async edit => { await updateRecord(shown.id, edit) }}
               onPlay={() => play(shown.id)}
             />
-            {visible.length > 1 && (
-              <div className="flex justify-end mt-4 pt-3 border-t border-[var(--border-subtle)]">
-                <button
-                  onClick={shuffle}
-                  className="flex items-center gap-2 text-[12px] text-[var(--accent)] hover:underline"
-                >
-                  <Shuffle size={13} /> Shuffle again
-                </button>
-              </div>
-            )}
-          </>
+          </div>
         )}
       </Modal>
 
@@ -339,14 +352,13 @@ function SyncStatusLine({ status, onConfirmRemovals, onRetry }: {
   onConfirmRemovals: () => void
   onRetry: () => void
 }) {
-  if (status.state === 'idle') return null
+  // Routine progress and results go in the header, so the list does not jump on every visit.
+  if (status.state === 'idle' || status.state === 'running') return null
+  if (status.state === 'done' && !status.result.removalHeld) return null
   let text: string
   let action: { label: string; onClick: () => void } | null = null
   let isError = false
   switch (status.state) {
-    case 'running':
-      text = 'Syncing with Discogs…'
-      break
     case 'no-token':
       text = 'Syncing and cover art need a Discogs token: set DISCOGS_TOKEN in Vercel and redeploy.'
       break
@@ -372,7 +384,6 @@ function SyncStatusLine({ status, onConfirmRemovals, onRetry }: {
   }
   return (
     <div className="flex items-center gap-3 px-4 sm:px-6 py-2 text-[12px] text-[var(--text-tertiary)] border-b border-[var(--border-subtle)]">
-      {status.state === 'running' && <Loader2 size={12} className="animate-spin shrink-0" />}
       <span className={cn(isError && 'text-red-400')}>{text}</span>
       {action && (
         <button onClick={action.onClick} className="text-[var(--accent)] hover:underline shrink-0">{action.label}</button>
@@ -382,15 +393,9 @@ function SyncStatusLine({ status, onConfirmRemovals, onRetry }: {
 }
 
 function CoverStatusLine({ status, onRetry }: { status: CoverStatus; onRetry: () => void }) {
-  if (status.state === 'idle') return null
+  if (status.state === 'idle' || status.state === 'running' || status.state === 'waiting') return null
   let text: string
   switch (status.state) {
-    case 'running':
-      text = status.pending ? `Fetching cover art from Discogs… ${status.pending} to go` : 'Fetching cover art from Discogs…'
-      break
-    case 'waiting':
-      text = `Discogs limits requests to 60 a minute. ${status.pending} covers to go; carrying on in ${status.seconds} s.`
-      break
     case 'no-token':
       text = 'Cover art needs a Discogs token: set DISCOGS_TOKEN in Vercel and redeploy.'
       break
@@ -400,12 +405,39 @@ function CoverStatusLine({ status, onRetry }: { status: CoverStatus; onRetry: ()
   }
   return (
     <div className="flex items-center gap-3 px-4 sm:px-6 py-2 text-[12px] text-[var(--text-tertiary)] border-b border-[var(--border-subtle)]">
-      {(status.state === 'running' || status.state === 'waiting') && <Loader2 size={12} className="animate-spin shrink-0" />}
       <span className={cn(status.state === 'error' && 'text-red-400')}>{text}</span>
       {status.state === 'error' && (
         <button onClick={onRetry} className="text-[var(--accent)] hover:underline shrink-0">Try again</button>
       )}
     </div>
+  )
+}
+
+/** Quiet progress beside the title: syncing, covers still loading, what the last sync changed. */
+function HeaderNote({ sync, covers }: { sync: SyncStatus; covers: CoverStatus }) {
+  let text: string | undefined
+  let busy = false
+  if (sync.state === 'running') {
+    text = 'Syncing…'
+    busy = true
+  } else if (covers.state === 'running' || covers.state === 'waiting') {
+    text = covers.pending ? `Covers: ${covers.pending} to go` : 'Fetching covers…'
+    busy = true
+  } else if (sync.state === 'done') {
+    const r = sync.result
+    const changes = [
+      r.added && `${r.added} added`,
+      r.linked && `${r.linked} matched`,
+      r.removed && `${r.removed} removed`,
+    ].filter(Boolean)
+    if (changes.length) text = `Synced: ${changes.join(', ')}`
+  }
+  if (!text) return null
+  return (
+    <span role="status" className="hidden sm:flex items-center gap-1.5 ml-2 text-[11px] text-[var(--text-tertiary)] truncate animate-fade-in">
+      {busy && <Loader2 size={11} className="animate-spin shrink-0" />}
+      {text}
+    </span>
   )
 }
 
@@ -443,10 +475,12 @@ function FolderChip({ label, count, active, onClick }: { label: string; count: n
   )
 }
 
-function RecordRow({ record, open, onToggle, onDelete, onSave, onPlay, knownFolders }: {
+function RecordRow({ record, open, onToggle, onHover, onLeave, onDelete, onSave, onPlay, knownFolders }: {
   record: VinylRecord
   open: boolean
   onToggle: () => void
+  onHover: () => void
+  onLeave: () => void
   onDelete: () => void
   onPlay: () => void
   onSave: (edit: RecordEdit) => Promise<void>
@@ -456,6 +490,8 @@ function RecordRow({ record, open, onToggle, onDelete, onSave, onPlay, knownFold
     <li>
       <button
         onClick={onToggle}
+        onPointerEnter={onHover}
+        onPointerLeave={onLeave}
         aria-expanded={open}
         className="w-full flex items-center gap-3 px-4 sm:px-6 py-3 text-left hover:bg-[var(--bg-secondary)] transition-colors"
       >
@@ -489,119 +525,150 @@ function RecordDetails({ record, onDelete, onSave, onPlay, knownFolders, large }
   onPlay: () => void
   onSave: (edit: RecordEdit) => Promise<void>
   knownFolders: string[]
-  /** The dialog's layout: a bigger cover. */
+  /** The record window's layout: a big cover, with the title and artist beside it. */
   large?: boolean
 }) {
   // The modal keys this by record, so a shuffle starts out of edit mode.
   const [editing, setEditing] = useState(false)
   const extra = useRecordExtraDetails(record.id)
   const more = extra.data
+  // Room is kept for what is still loading, so nothing moves when it arrives.
+  const loadingMore = extra.isPending
 
   const year = record.released && more?.originalYear && more.originalYear < record.released
     ? `${record.released} (first released ${more.originalYear})`
     : record.released?.toString()
+  const meta = [year, record.label, record.catalogNumber, more?.country].filter(Boolean).join(' · ')
+
   const community = more?.community
   const onDiscogs = community && (community.have > 0 || community.rating)
     ? [
         `${community.have.toLocaleString()} have`,
         `${community.want.toLocaleString()} want`,
-        community.rating ? `★ ${community.rating.average.toFixed(2)} (${community.rating.count.toLocaleString()})` : '',
+        community.rating ? `★ ${community.rating.average.toFixed(2)} from ${community.rating.count.toLocaleString()}` : '',
       ].filter(Boolean).join(' · ')
     : undefined
+  const tags = [...(more?.genres ?? []), ...(more?.styles ?? [])].filter((t, i, all) => all.indexOf(t) === i)
 
-  const details: [string, string | undefined][] = [
-    ['Year', year],
-    ['Label', record.label],
-    ['Catalogue #', record.catalogNumber],
-    ['Format', record.format],
-    ['Country', more?.country],
-    ['Folder', record.folder],
+  const yourCopy: [string, string | undefined][] = [
     ['Media', record.mediaCondition],
     ['Sleeve', record.sleeveCondition],
     ['Rating', record.rating ? `${'★'.repeat(record.rating)}${'☆'.repeat(5 - record.rating)}` : undefined],
     ['Paid', record.purchasePrice !== undefined
       ? `${record.purchasePrice.toFixed(2)}${record.purchaseCurrency ? ` ${record.purchaseCurrency}` : ''}`
       : undefined],
+    ['Folder', record.folder],
     ['Added', new Date(record.addedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })],
-    ['On Discogs', onDiscogs],
-    ['Notes', record.notes],
   ]
-  const tags = [...(more?.genres ?? []), ...(more?.styles ?? [])].filter((t, i, all) => all.indexOf(t) === i)
 
   return (
     <div>
       <div className={cn('flex flex-col sm:flex-row', large ? 'gap-6' : 'gap-4')}>
-        {record.coverUrl && (
-          large
-            ? <div className="w-full sm:w-[340px] shrink-0"><Cover src={record.coverUrl} fill className="shadow-lg shadow-black/20" /></div>
-            : <Cover src={record.coverUrl} size={200} className="self-center sm:self-start" />
-        )}
+        {large
+          ? <div className="w-full max-w-[280px] mx-auto sm:mx-0 sm:max-w-none sm:w-[320px] shrink-0"><Cover src={record.coverUrl ?? record.coverThumbUrl} fill className="shadow-lg shadow-black/25" /></div>
+          : record.coverUrl && <Cover src={record.coverUrl} size={200} className="self-center sm:self-start" />}
         <div className="min-w-0 flex-1">
+          {large && (
+            <div className="sm:pr-16">
+              <p className="text-[12px] uppercase tracking-[0.15em] text-[var(--text-secondary)]">{record.artist}</p>
+              <h2 className="mt-1 text-2xl font-medium leading-tight text-[var(--text-primary)] break-words">{record.title}</h2>
+            </div>
+          )}
+          {meta && <p className={cn('text-[12px] text-[var(--text-secondary)]', large && 'mt-2')}>{meta}</p>}
+          {record.format && <p className="text-[12px] text-[var(--text-tertiary)]">{record.format}</p>}
+
           {editing ? (
-            <RecordEditForm
-              record={record}
-              knownFolders={knownFolders}
-              onSave={async edit => {
-                await onSave(edit)
-                setEditing(false)
-              }}
-              onCancel={() => setEditing(false)}
-            />
+            <div className="mt-4">
+              <RecordEditForm
+                record={record}
+                knownFolders={knownFolders}
+                onSave={async edit => {
+                  await onSave(edit)
+                  setEditing(false)
+                }}
+                onCancel={() => setEditing(false)}
+              />
+            </div>
           ) : (
             <>
-              {tags.length > 0 && <div className="mb-3"><Tags tags={tags} /></div>}
-              <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[12px]">
-                {details.filter(([, v]) => v).map(([k, v]) => (
-                  <div key={k} className="contents">
-                    <dt className="text-[var(--text-tertiary)]">{k}</dt>
-                    <dd className="text-[var(--text-secondary)] break-words">{v}</dd>
+              {loadingMore ? (
+                <div className="mt-3 space-y-2" aria-hidden>
+                  <div className="flex gap-1.5">
+                    <Skeleton className="h-[22px] w-14" /><Skeleton className="h-[22px] w-20" /><Skeleton className="h-[22px] w-16" />
                   </div>
-                ))}
-              </dl>
-              <div className="flex flex-wrap items-center gap-4 mt-3">
+                  <Skeleton className="h-3 w-48" />
+                </div>
+              ) : (tags.length > 0 || onDiscogs) && (
+                <div className="mt-3 space-y-2 animate-fade-in">
+                  <Tags tags={tags} />
+                  {onDiscogs && <p className="text-[11px] text-[var(--text-tertiary)]">On Discogs: {onDiscogs}</p>}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mt-4">
                 <button
                   onClick={onPlay}
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--accent)] text-[var(--bg-primary)] text-[11px] uppercase tracking-[0.1em] font-medium hover:bg-[var(--accent-muted)] transition-colors"
                 >
                   <Play size={12} /> Play
                 </button>
-                {more && <AppleMusicLink url={more.appleMusicUrl} exact={more.appleMusicExact} />}
+                {(loadingMore || more) && <AppleMusicLink url={more?.appleMusicUrl} exact={more?.appleMusicExact ?? false} />}
                 {record.discogsReleaseId !== undefined && (
                   <a
                     href={`https://www.discogs.com/release/${record.discogsReleaseId}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center gap-1 text-[12px] text-[var(--accent)] hover:underline"
+                    className="flex items-center gap-1.5 text-[12px] text-[var(--accent)] hover:underline"
                   >
-                    <ExternalLink size={12} /> View on Discogs
+                    <ExternalLink size={12} /> Discogs
                   </a>
                 )}
               </div>
-              <div className="flex items-center gap-4 mt-3">
-                <button
-                  onClick={() => setEditing(true)}
-                  className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
-                >
-                  <Pencil size={12} /> Edit
-                </button>
-                <button
-                  onClick={onDelete}
-                  className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-red-400 transition-colors"
-                >
-                  <Trash2 size={12} /> Remove
-                </button>
-              </div>
+
+              <section className="mt-5 pt-4 border-t border-[var(--border-subtle)]" aria-label="Your copy">
+                <div className="flex items-center justify-between gap-3 mb-2">
+                  <h3 className="text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)]">Your copy</h3>
+                  <div className="flex items-center gap-4">
+                    <button
+                      onClick={() => setEditing(true)}
+                      className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+                    >
+                      <Pencil size={12} /> Edit
+                    </button>
+                    <button
+                      onClick={onDelete}
+                      className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-red-400 transition-colors"
+                    >
+                      <Trash2 size={12} /> Remove
+                    </button>
+                  </div>
+                </div>
+                <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-[12px]">
+                  {yourCopy.filter(([, v]) => v).map(([k, v]) => (
+                    <div key={k} className="min-w-0">
+                      <dt className="text-[10px] uppercase tracking-[0.1em] text-[var(--text-tertiary)]">{k}</dt>
+                      <dd className="text-[var(--text-secondary)] break-words">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+                {record.notes && (
+                  <p className="mt-3 text-[12px] text-[var(--text-secondary)] whitespace-pre-line break-words">{record.notes}</p>
+                )}
+              </section>
             </>
           )}
         </div>
       </div>
       {!editing && (
-        extra.isPending ? (
-          <p className="mt-5 text-[12px] text-[var(--text-tertiary)] flex items-center gap-2">
-            <Loader2 size={12} className="animate-spin" /> Loading tracklist…
-          </p>
+        loadingMore ? (
+          <div className="mt-5 pt-4 border-t border-[var(--border-subtle)]" aria-busy="true" aria-label="Loading tracklist">
+            <h3 className="text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)] mb-3">Tracklist</h3>
+            <div className="sm:columns-2 gap-8 space-y-2">
+              {[70, 55, 80, 60, 45, 75].map((w, i) => <Skeleton key={i} className="h-3" style={{ width: `${w}%` }} />)}
+            </div>
+          </div>
         ) : more?.tracklist?.length ? (
-          <div className="mt-5 pt-4 border-t border-[var(--border-subtle)]">
+          <div className="mt-5 pt-4 border-t border-[var(--border-subtle)] animate-fade-in">
             <h3 className="text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)] mb-3">Tracklist</h3>
             <Tracklist tracks={more.tracklist} />
           </div>
@@ -611,14 +678,23 @@ function RecordDetails({ record, onDelete, onSave, onPlay, knownFolders, large }
   )
 }
 
+function Skeleton({ className, style }: { className?: string; style?: React.CSSProperties }) {
+  return <span className={cn('block bg-[var(--bg-tertiary)] animate-pulse', className)} style={style} />
+}
+
 /** Covers in a grid; choosing one opens it. */
 function RecordWall({ records, onOpen }: { records: VinylRecord[]; onOpen: (id: string) => void }) {
+  // Details start loading as the pointer reaches a cover, so they are usually there when it opens.
+  const prefetch = usePrefetchRecordDetails()
   return (
     <ul className="grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-4 gap-y-5 p-4 sm:p-6">
       {records.map(record => (
         <li key={record.id}>
           <button
             onClick={() => onOpen(record.id)}
+            onPointerEnter={() => prefetch.start(record.id)}
+            onPointerLeave={prefetch.cancel}
+            onFocus={() => prefetch.start(record.id)}
             className="group block w-full text-left"
             title={`${record.artist} – ${record.title}${record.released ? ` (${record.released})` : ''}`}
           >
@@ -638,6 +714,12 @@ function RecordWall({ records, onOpen }: { records: VinylRecord[]; onOpen: (id: 
 
 function Cover({ src, size, fill, className }: { src?: string; size?: number; fill?: boolean; className?: string }) {
   const [failed, setFailed] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const imgRef = useRef<HTMLImageElement>(null)
+  // An image already in the browser's cache can finish before React listens for it.
+  useEffect(() => {
+    if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) setLoaded(true)
+  }, [src])
   const style = fill ? undefined : { width: size, height: size }
   const box = fill ? 'w-full aspect-square' : ''
   if (!src || failed) {
@@ -652,19 +734,23 @@ function Cover({ src, size, fill, className }: { src?: string; size?: number; fi
     )
   }
   return (
-    // Discogs images come straight from its CDN; Next's image optimiser would
-    // only add a server round trip.
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt=""
-      width={fill ? undefined : size}
-      height={fill ? undefined : size}
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className={cn('object-cover bg-[var(--bg-tertiary)] shrink-0', box, className)}
-      style={style}
-    />
+    // The box keeps its size and colour while the image loads, which then fades in.
+    <div className={cn('relative overflow-hidden bg-[var(--bg-tertiary)] shrink-0', box, className)} style={style}>
+      {/* Discogs images come straight from its CDN; Next's image optimiser would
+          only add a server round trip. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        ref={imgRef}
+        src={src}
+        alt=""
+        width={fill ? undefined : size}
+        height={fill ? undefined : size}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onLoad={() => setLoaded(true)}
+        onError={() => setFailed(true)}
+        className={cn('absolute inset-0 w-full h-full object-cover transition-opacity duration-300', loaded ? 'opacity-100' : 'opacity-0')}
+      />
+    </div>
   )
 }
