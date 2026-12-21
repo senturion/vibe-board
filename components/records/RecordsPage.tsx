@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Disc3, Search, Upload, X, ExternalLink, Trash2, Loader2, RefreshCw, Pencil, Shuffle, LayoutGrid, List } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Disc3, Search, Upload, X, ExternalLink, Trash2, Loader2, RefreshCw, Pencil, Shuffle, LayoutGrid, List, Play } from 'lucide-react'
 import { needsCover, useRecords, type CoverStatus, type SyncStatus } from '@/hooks/useRecords'
 import { parseCollectionCsv, RecordImportError, searchRecords, sortRecords } from '@/lib/records'
 import type { RecordEdit, RecordSortBy, VinylRecord } from '@/lib/types'
@@ -10,6 +10,7 @@ import { LoadingState } from '@/components/ui/EmptyState'
 import { Modal } from '@/components/ui/Modal'
 import { useLocalStorage } from '@/hooks/useLocalStorage'
 import { RecordEditForm } from './RecordEditForm'
+import { NowPlaying } from './NowPlaying'
 
 const NO_FOLDER = '__none__'
 
@@ -32,6 +33,7 @@ export function RecordsPage() {
   const [view, setView] = useLocalStorage<'wall' | 'list'>('records-view', 'wall')
   // The record shown in the modal: opened from the wall, or picked by shuffle.
   const [shownId, setShownId] = useState<string | null>(null)
+  const [playingId, setPlayingId] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
   const [importMessage, setImportMessage] = useState<{ text: string; isError: boolean } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -73,12 +75,21 @@ export function RecordsPage() {
 
   const shown = shownId ? records.find(r => r.id === shownId) : undefined
 
-  /** Opens a random record from those showing, never the one already open. */
-  const shuffle = () => {
-    const pool = visible.length > 1 ? visible.filter(r => r.id !== shownId) : visible
-    if (pool.length === 0) return
-    setShownId(pool[Math.floor(Math.random() * pool.length)].id)
+  const playing = playingId ? records.find(r => r.id === playingId) : undefined
+
+  /** A random record from those showing, other than the given one. */
+  const pickRandom = (exceptId: string | null) => {
+    const pool = visible.length > 1 ? visible.filter(r => r.id !== exceptId) : visible
+    return pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)].id : null
   }
+  const shuffle = () => setShownId(pickRandom(shownId))
+
+  const play = (id: string) => {
+    setShownId(null)
+    setOpenId(null)
+    setPlayingId(id)
+  }
+  const closePlaying = useCallback(() => setPlayingId(null), [])
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -265,6 +276,7 @@ export function RecordsPage() {
                 onToggle={() => setOpenId(openId === record.id ? null : record.id)}
                 onDelete={() => handleDelete(record)}
                 onSave={async edit => { await updateRecord(record.id, edit) }}
+                onPlay={() => play(record.id)}
                 knownFolders={knownFolders}
               />
             ))}
@@ -294,6 +306,7 @@ export function RecordsPage() {
               knownFolders={knownFolders}
               onDelete={() => handleDelete(shown)}
               onSave={async edit => { await updateRecord(shown.id, edit) }}
+              onPlay={() => play(shown.id)}
             />
             {visible.length > 1 && (
               <div className="flex justify-end mt-4 pt-3 border-t border-[var(--border-subtle)]">
@@ -308,6 +321,14 @@ export function RecordsPage() {
           </>
         )}
       </Modal>
+
+      {playing && (
+        <NowPlaying
+          record={playing}
+          onClose={closePlaying}
+          onShuffle={visible.length > 1 ? () => setPlayingId(pickRandom(playing.id)) : undefined}
+        />
+      )}
     </div>
   )
 }
@@ -421,11 +442,12 @@ function FolderChip({ label, count, active, onClick }: { label: string; count: n
   )
 }
 
-function RecordRow({ record, open, onToggle, onDelete, onSave, knownFolders }: {
+function RecordRow({ record, open, onToggle, onDelete, onSave, onPlay, knownFolders }: {
   record: VinylRecord
   open: boolean
   onToggle: () => void
   onDelete: () => void
+  onPlay: () => void
   onSave: (edit: RecordEdit) => Promise<void>
   knownFolders: string[]
 }) {
@@ -452,7 +474,7 @@ function RecordRow({ record, open, onToggle, onDelete, onSave, knownFolders }: {
       </button>
       {open && (
         <div className="px-4 sm:px-6 pb-4">
-          <RecordDetails record={record} onDelete={onDelete} onSave={onSave} knownFolders={knownFolders} />
+          <RecordDetails record={record} onDelete={onDelete} onSave={onSave} onPlay={onPlay} knownFolders={knownFolders} />
         </div>
       )}
     </li>
@@ -460,9 +482,10 @@ function RecordRow({ record, open, onToggle, onDelete, onSave, knownFolders }: {
 }
 
 /** Cover, details and actions of one record, with its edit form. */
-function RecordDetails({ record, onDelete, onSave, knownFolders, coverSize = 200 }: {
+function RecordDetails({ record, onDelete, onSave, onPlay, knownFolders, coverSize = 200 }: {
   record: VinylRecord
   onDelete: () => void
+  onPlay: () => void
   onSave: (edit: RecordEdit) => Promise<void>
   knownFolders: string[]
   coverSize?: number
@@ -511,6 +534,12 @@ function RecordDetails({ record, onDelete, onSave, knownFolders, coverSize = 200
               ))}
             </dl>
             <div className="flex flex-wrap items-center gap-4 mt-3">
+              <button
+                onClick={onPlay}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--accent)] text-[var(--bg-primary)] text-[11px] uppercase tracking-[0.1em] font-medium hover:bg-[var(--accent-muted)] transition-colors"
+              >
+                <Play size={12} /> Play
+              </button>
               {record.discogsReleaseId !== undefined && (
                 <a
                   href={`https://www.discogs.com/release/${record.discogsReleaseId}`}
