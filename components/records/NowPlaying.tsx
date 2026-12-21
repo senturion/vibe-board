@@ -36,7 +36,7 @@ export function NowPlaying({ record, onClose, onShuffle }: {
   useWakeLock()
 
   const cover = record.coverUrl ?? record.coverThumbUrl
-  const { data: more } = useRecordExtraDetails(record.id)
+  const { data: more, isPending } = useRecordExtraDetails(record.id)
   const original = more?.originalYear && record.released && more.originalYear < record.released
     ? `first released ${more.originalYear}`
     : undefined
@@ -85,7 +85,10 @@ export function NowPlaying({ record, onClose, onShuffle }: {
             <h2 className="text-2xl sm:text-3xl font-medium leading-tight">{record.title}</h2>
             <p className="mt-1 text-base sm:text-lg text-white/80">{record.artist}</p>
             {meta && <p className="mt-2 text-[12px] uppercase tracking-[0.15em] text-white/50">{meta}</p>}
-            {tags.length > 0 && (
+            {/* Room for the tags is kept while they load. */}
+            {isPending ? (
+              <div className="mt-4 h-[22px]" aria-hidden />
+            ) : tags.length > 0 && (
               <div className="mt-4 flex justify-center animate-fade-in">
                 <Tags tags={tags.slice(0, 6)} dark />
               </div>
@@ -93,15 +96,24 @@ export function NowPlaying({ record, onClose, onShuffle }: {
           </div>
         </div>
 
-        {/* Beside the record where there is room. */}
-        {tracks.length > 0 && (
+        {/* Beside the record where there is room. Its space is held while it loads, so the record does not move. */}
+        {(isPending || tracks.length > 0) && (
           <aside
             key={`tracks-${record.id}`}
             aria-label="Tracklist"
-            className="hidden lg:block w-80 max-h-[70vh] overflow-y-auto pr-2 animate-fade-in"
+            aria-busy={isPending}
+            className="hidden lg:block w-80 max-h-[70vh] overflow-y-auto pr-2"
           >
             <h3 className="text-[10px] uppercase tracking-[0.25em] text-white/50 mb-3">Tracklist</h3>
-            <Tracklist tracks={tracks} dark oneColumn />
+            {isPending ? (
+              <div className="space-y-2" aria-hidden>
+                {[70, 55, 80, 60, 45, 75, 65, 50].map((w, i) => (
+                  <span key={i} className="block h-3 bg-white/10 animate-pulse" style={{ width: `${w}%` }} />
+                ))}
+              </div>
+            ) : (
+              <div className="animate-fade-in"><Tracklist tracks={tracks} dark oneColumn /></div>
+            )}
           </aside>
         )}
       </div>
@@ -115,7 +127,7 @@ export function NowPlaying({ record, onClose, onShuffle }: {
             <Shuffle size={14} /> Play another
           </button>
         )}
-        {more && <AppleMusicLink url={more.appleMusicUrl} exact={more.appleMusicExact} dark />}
+        {(isPending || more) && <AppleMusicLink url={more?.appleMusicUrl} exact={more?.appleMusicExact ?? false} dark />}
       </div>
     </div>
   )

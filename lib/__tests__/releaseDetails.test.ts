@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { appleMusicSearchUrl, fetchDiscogsDetails, findAppleMusicAlbum, normalizeTitle, toTracks } from '../releaseDetails'
+import { appleMusicSearchUrl, fetchDiscogsDetails, findAppleMusicAlbum, normalizeTitle, sameArtist, titleFit, toTracks } from '../releaseDetails'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
@@ -89,5 +89,77 @@ describe('findAppleMusicAlbum', () => {
     const broken = vi.fn(async () => { throw new Error('offline') })
     expect((await findAppleMusicAlbum('Portishead', 'Dummy', broken as unknown as typeof fetch)).exact).toBe(false)
     expect(appleMusicSearchUrl('Portishead', 'Dummy')).toBe('https://music.apple.com/ca/search?term=Portishead%20Dummy')
+  })
+})
+
+describe('sameArtist', () => {
+  it('ignores punctuation, "the", "+" and Discogs numbering', () => {
+    expect(sameArtist('Notorious B.I.G.', 'The Notorious B.I.G.')).toBe(true)
+    expect(sameArtist('EL-P', 'El-P')).toBe(true)
+    expect(sameArtist('EL-P', 'Elp')).toBe(true)
+    expect(sameArtist('Florence And The Machine', 'Florence + the Machine')).toBe(true)
+    expect(sameArtist('Prince And The Revolution', 'Prince & The Revolution')).toBe(true)
+    expect(sameArtist('Björk', 'Bjork')).toBe(true)
+    expect(sameArtist('Air (2)', 'AIR')).toBe(true)
+  })
+
+  it('accepts one named part of a joint credit, but not another artist', () => {
+    expect(sameArtist('MF Doom And Madlib - Madvillain', 'Madvillain')).toBe(true)
+    expect(sameArtist('Beastie Boys', 'Beastie Boys Tribute Band')).toBe(false)
+    expect(sameArtist('Prince', 'Prince & The Revolution')).toBe(false)
+  })
+})
+
+describe('titleFit', () => {
+  it('ranks the same title above another edition, and edition words above nothing', () => {
+    expect(titleFit('Dummy', 'Dummy')).toBe(3)
+    expect(titleFit('OK Computer', 'OK Computer (Remastered)')).toBe(2)
+    expect(titleFit('Thriller 25', 'Thriller 25 Super Deluxe Edition')).toBe(1)
+    expect(titleFit('Random Access Memories (10th Anniversary Edition)', 'Random Access Memories')).toBeGreaterThan(0)
+    expect(titleFit("Paul's Boutique", "Paul's Boutique 20th Anniversary Remastered Edition")).toBe(1)
+    expect(titleFit('Thriller 25', 'Thriller (25th Anniversary) [Deluxe Edition]')).toBe(1)
+    expect(titleFit('Hotsaucecommitteeparttwo', 'Hot Sauce Committee, Pt. Two')).toBe(2)
+  })
+
+  it('refuses a different album that only starts the same', () => {
+    expect(titleFit('Homework', 'Homework (Remixes)')).toBe(0)
+    expect(titleFit('Check Your Head', 'Check Your Head Live in Tokyo')).toBe(0)
+    expect(titleFit('The Doors', 'The Doors Greatest Hits')).toBe(0)
+    expect(titleFit('Fear Of A Black Planet', 'Fear Of A Black Planet Instrumentals')).toBe(0)
+    // A number is a sequel, not an edition.
+    expect(titleFit('Run The Jewels 2', 'Run The Jewels')).toBe(0)
+    expect(titleFit('Run The Jewels', 'Run The Jewels 3')).toBe(0)
+    expect(titleFit('Thriller 25', 'Thriller 40')).toBe(0)
+  })
+})
+
+describe('findAppleMusicAlbum, when the first search misses', () => {
+  it('tries the title alone, then the artist\'s album list', async () => {
+    const calls: string[] = []
+    const fetchImpl = vi.fn(async (url: string) => {
+      calls.push(url)
+      if (url.includes('entity=musicArtist')) return json({ results: [{ artistId: 7, artistName: 'Beastie Boys' }, { artistId: 8, artistName: 'Beastie Boys Tribute' }] })
+      if (url.includes('/lookup')) return json({ results: [
+        { wrapperType: 'artist', artistName: 'Beastie Boys' },
+        { wrapperType: 'collection', artistName: 'Beastie Boys', collectionName: 'Hello Nasty (Remastered)', collectionViewUrl: 'https://music.apple.com/ca/album/hello-nasty/3' },
+      ] })
+      return json({ results: [] })
+    })
+    expect(await findAppleMusicAlbum('Beastie Boys', 'Hello Nasty', fetchImpl as unknown as typeof fetch)).toEqual({
+      url: 'https://music.apple.com/ca/album/hello-nasty/3', exact: true,
+    })
+    expect(calls).toHaveLength(4)
+    expect(calls[1]).toContain('attribute=albumTerm')
+    // Only the artist that is the record's is looked up.
+    expect(calls[3]).toContain('lookup?id=7')
+  })
+
+  it('stops at the first search that finds it, and at the first failure', async () => {
+    const found = vi.fn(async () => json({ results: [{ artistName: 'Portishead', collectionName: 'Dummy', collectionViewUrl: 'https://music.apple.com/ca/album/dummy/1' }] }))
+    await findAppleMusicAlbum('Portishead', 'Dummy', found as unknown as typeof fetch)
+    expect(found).toHaveBeenCalledTimes(1)
+    const limited = vi.fn(async () => new Response('', { status: 429 }))
+    expect((await findAppleMusicAlbum('Portishead', 'Dummy', limited as unknown as typeof fetch)).exact).toBe(false)
+    expect(limited).toHaveBeenCalledTimes(1)
   })
 })

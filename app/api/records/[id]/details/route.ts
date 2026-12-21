@@ -41,6 +41,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     appleMusicUrl: apple.url,
     appleMusicExact: apple.exact,
   }
-  // Release details rarely change; let the browser keep them for a day.
-  return NextResponse.json(details, { headers: { 'Cache-Control': 'private, max-age=86400' } })
+  // Release details rarely change; let the browser keep them for a day. An
+  // answer with a part missing (Discogs failed, or Apple did not find the
+  // album, perhaps only because of its rate limit) is tried again sooner.
+  const complete = apple.exact && (discogs !== null || !token || !row.discogs_release_id)
+  return NextResponse.json(details, { headers: { 'Cache-Control': complete ? 'private, max-age=86400' : 'private, max-age=600' } })
 }
