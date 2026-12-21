@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { appleMusicSearchUrl, describeAppleLookup, fetchDiscogsDetails, findAppleMusicAlbum, normalizeTitle, sameArtist, titleFit, toTracks } from '../releaseDetails'
+import { appleMusicSearchUrl, describeAppleLookup, describeDiscogsLookup, fetchDiscogsDetails, lookupDiscogsDetails, findAppleMusicAlbum, normalizeTitle, sameArtist, titleFit, toTracks } from '../releaseDetails'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
@@ -177,5 +177,44 @@ describe('describeAppleLookup', () => {
       .toBe('[apple-music] not found "Johnny Cash – Early Singles"; linking to a search (3 searches, 900 ms)')
     expect(describeAppleLookup('Nas', 'Illmatic', { url: 'x', exact: false, searches: 1, failure: 'Apple answered 429 (rate limited)', ms: 40 }))
       .toBe('[apple-music] stopped "Nas – Illmatic": Apple answered 429 (rate limited); linking to a search (1 search, 40 ms)')
+  })
+})
+
+describe('lookupDiscogsDetails', () => {
+  it('skips without a token or a release, and asks nothing', async () => {
+    const fetchImpl = vi.fn()
+    expect(await lookupDiscogsDetails(1, undefined, fetchImpl as unknown as typeof fetch)).toMatchObject({ details: null, skipped: 'DISCOGS_TOKEN is not set' })
+    expect(await lookupDiscogsDetails(null, 't', fetchImpl as unknown as typeof fetch)).toMatchObject({ details: null, skipped: 'the record has no Discogs release' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('reports a failed release, and a master that could not be read', async () => {
+    const gone = vi.fn(async () => json({ message: 'Release not found.' }, 404))
+    const failed = await lookupDiscogsDetails(1, 't', gone as unknown as typeof fetch)
+    expect(failed.details).toBeNull()
+    expect(failed.failure).toMatch(/404/)
+    const noMaster = vi.fn(async (url: string) => (url.includes('/masters/') ? json({}, 500) : json({ master_id: 7, genres: ['Rock'] })))
+    const partial = await lookupDiscogsDetails(1, 't', noMaster as unknown as typeof fetch)
+    expect(partial.details?.genres).toEqual(['Rock'])
+    expect(partial.masterFailure).toMatch(/500/)
+  })
+})
+
+describe('describeDiscogsLookup', () => {
+  it('says what came back, or why not', () => {
+    expect(describeDiscogsLookup('Portishead', 'Dummy', 22840, {
+      details: {
+        genres: ['Electronic'], styles: ['Trip Hop', 'Electronic'], country: 'UK', originalYear: 1994,
+        tracklist: [{ heading: true, title: 'Side A' }, { position: 'A1', title: 'Mysterons' }, { position: 'A2', title: 'Sour Times' }],
+        community: { have: 50000, want: 9000 },
+      },
+      ms: 310,
+    })).toBe('[discogs] found "Portishead – Dummy" (release 22840): 2 tracks, 2 tags, country UK, first released 1994, 50000 have (310 ms)')
+    expect(describeDiscogsLookup('Air', 'Moon Safari', 5, { details: { genres: [], styles: [] }, masterFailure: 'Discogs answered 429', ms: 90 }))
+      .toBe('[discogs] found "Air – Moon Safari" (release 5): 0 tracks, 0 tags, no country, original year not read: Discogs answered 429, no community counts (90 ms)')
+    expect(describeDiscogsLookup('Air', 'Moon Safari', 5, { details: null, failure: 'Discogs answered 503', ms: 1200 }))
+      .toBe('[discogs] failed "Air – Moon Safari" (release 5): Discogs answered 503 (1200 ms)')
+    expect(describeDiscogsLookup('Air', 'Moon Safari', null, { details: null, skipped: 'the record has no Discogs release', ms: 0 }))
+      .toBe('[discogs] skipped "Air – Moon Safari": the record has no Discogs release')
   })
 })
