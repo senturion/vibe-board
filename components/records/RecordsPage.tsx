@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Disc3, Search, Upload, X, ExternalLink, Trash2, Loader2, RefreshCw, Pencil, Shuffle, LayoutGrid, List, Play } from 'lucide-react'
-import { needsCover, useRecords, type CoverStatus, type SyncStatus } from '@/hooks/useRecords'
+import { needsCover, useRecordExtraDetails, useRecords, type CoverStatus, type SyncStatus } from '@/hooks/useRecords'
 import { parseCollectionCsv, RecordImportError, searchRecords, sortRecords } from '@/lib/records'
 import type { RecordEdit, RecordSortBy, VinylRecord } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -11,6 +11,7 @@ import { Modal } from '@/components/ui/Modal'
 import { useLocalStorage } from '@/hooks/useLocalStorage'
 import { RecordEditForm } from './RecordEditForm'
 import { NowPlaying } from './NowPlaying'
+import { AppleMusicLink, Tags, Tracklist } from './RecordExtras'
 
 const NO_FOLDER = '__none__'
 
@@ -294,15 +295,15 @@ export function RecordsPage() {
         onClose={() => setShownId(null)}
         title={shown?.title}
         description={shown?.artist}
-        size="xl"
-        className="max-h-[90vh] overflow-y-auto mx-3"
+        size="3xl"
+        className="max-h-[92vh] overflow-y-auto mx-3"
       >
         {shown && (
           <>
             <RecordDetails
               key={shown.id}
               record={shown}
-              coverSize={260}
+              large
               knownFolders={knownFolders}
               onDelete={() => handleDelete(shown)}
               onSave={async edit => { await updateRecord(shown.id, edit) }}
@@ -482,22 +483,38 @@ function RecordRow({ record, open, onToggle, onDelete, onSave, onPlay, knownFold
 }
 
 /** Cover, details and actions of one record, with its edit form. */
-function RecordDetails({ record, onDelete, onSave, onPlay, knownFolders, coverSize = 200 }: {
+function RecordDetails({ record, onDelete, onSave, onPlay, knownFolders, large }: {
   record: VinylRecord
   onDelete: () => void
   onPlay: () => void
   onSave: (edit: RecordEdit) => Promise<void>
   knownFolders: string[]
-  coverSize?: number
+  /** The dialog's layout: a bigger cover. */
+  large?: boolean
 }) {
   // The modal keys this by record, so a shuffle starts out of edit mode.
   const [editing, setEditing] = useState(false)
+  const extra = useRecordExtraDetails(record.id)
+  const more = extra.data
+
+  const year = record.released && more?.originalYear && more.originalYear < record.released
+    ? `${record.released} (first released ${more.originalYear})`
+    : record.released?.toString()
+  const community = more?.community
+  const onDiscogs = community && (community.have > 0 || community.rating)
+    ? [
+        `${community.have.toLocaleString()} have`,
+        `${community.want.toLocaleString()} want`,
+        community.rating ? `★ ${community.rating.average.toFixed(2)} (${community.rating.count.toLocaleString()})` : '',
+      ].filter(Boolean).join(' · ')
+    : undefined
 
   const details: [string, string | undefined][] = [
-    ['Year', record.released?.toString()],
+    ['Year', year],
     ['Label', record.label],
     ['Catalogue #', record.catalogNumber],
     ['Format', record.format],
+    ['Country', more?.country],
     ['Folder', record.folder],
     ['Media', record.mediaCondition],
     ['Sleeve', record.sleeveCondition],
@@ -506,66 +523,90 @@ function RecordDetails({ record, onDelete, onSave, onPlay, knownFolders, coverSi
       ? `${record.purchasePrice.toFixed(2)}${record.purchaseCurrency ? ` ${record.purchaseCurrency}` : ''}`
       : undefined],
     ['Added', new Date(record.addedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })],
+    ['On Discogs', onDiscogs],
     ['Notes', record.notes],
   ]
+  const tags = [...(more?.genres ?? []), ...(more?.styles ?? [])].filter((t, i, all) => all.indexOf(t) === i)
 
   return (
-    <div className="flex flex-col sm:flex-row gap-4">
-      {record.coverUrl && <Cover src={record.coverUrl} size={coverSize} className="self-center sm:self-start" />}
-      <div className="min-w-0 flex-1">
-        {editing ? (
-          <RecordEditForm
-            record={record}
-            knownFolders={knownFolders}
-            onSave={async edit => {
-              await onSave(edit)
-              setEditing(false)
-            }}
-            onCancel={() => setEditing(false)}
-          />
-        ) : (
-          <>
-            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[12px]">
-              {details.filter(([, v]) => v).map(([k, v]) => (
-                <div key={k} className="contents">
-                  <dt className="text-[var(--text-tertiary)]">{k}</dt>
-                  <dd className="text-[var(--text-secondary)] break-words">{v}</dd>
-                </div>
-              ))}
-            </dl>
-            <div className="flex flex-wrap items-center gap-4 mt-3">
-              <button
-                onClick={onPlay}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--accent)] text-[var(--bg-primary)] text-[11px] uppercase tracking-[0.1em] font-medium hover:bg-[var(--accent-muted)] transition-colors"
-              >
-                <Play size={12} /> Play
-              </button>
-              {record.discogsReleaseId !== undefined && (
-                <a
-                  href={`https://www.discogs.com/release/${record.discogsReleaseId}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-1 text-[12px] text-[var(--accent)] hover:underline"
-                >
-                  <ExternalLink size={12} /> View on Discogs
-                </a>
-              )}
-              <button
-                onClick={() => setEditing(true)}
-                className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
-              >
-                <Pencil size={12} /> Edit
-              </button>
-              <button
-                onClick={onDelete}
-                className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-red-400 transition-colors"
-              >
-                <Trash2 size={12} /> Remove
-              </button>
-            </div>
-          </>
+    <div>
+      <div className={cn('flex flex-col sm:flex-row', large ? 'gap-6' : 'gap-4')}>
+        {record.coverUrl && (
+          large
+            ? <div className="w-full sm:w-[340px] shrink-0"><Cover src={record.coverUrl} fill className="shadow-lg shadow-black/20" /></div>
+            : <Cover src={record.coverUrl} size={200} className="self-center sm:self-start" />
         )}
+        <div className="min-w-0 flex-1">
+          {editing ? (
+            <RecordEditForm
+              record={record}
+              knownFolders={knownFolders}
+              onSave={async edit => {
+                await onSave(edit)
+                setEditing(false)
+              }}
+              onCancel={() => setEditing(false)}
+            />
+          ) : (
+            <>
+              {tags.length > 0 && <div className="mb-3"><Tags tags={tags} /></div>}
+              <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-[12px]">
+                {details.filter(([, v]) => v).map(([k, v]) => (
+                  <div key={k} className="contents">
+                    <dt className="text-[var(--text-tertiary)]">{k}</dt>
+                    <dd className="text-[var(--text-secondary)] break-words">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div className="flex flex-wrap items-center gap-4 mt-3">
+                <button
+                  onClick={onPlay}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--accent)] text-[var(--bg-primary)] text-[11px] uppercase tracking-[0.1em] font-medium hover:bg-[var(--accent-muted)] transition-colors"
+                >
+                  <Play size={12} /> Play
+                </button>
+                {more && <AppleMusicLink url={more.appleMusicUrl} exact={more.appleMusicExact} />}
+                {record.discogsReleaseId !== undefined && (
+                  <a
+                    href={`https://www.discogs.com/release/${record.discogsReleaseId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1 text-[12px] text-[var(--accent)] hover:underline"
+                  >
+                    <ExternalLink size={12} /> View on Discogs
+                  </a>
+                )}
+              </div>
+              <div className="flex items-center gap-4 mt-3">
+                <button
+                  onClick={() => setEditing(true)}
+                  className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+                >
+                  <Pencil size={12} /> Edit
+                </button>
+                <button
+                  onClick={onDelete}
+                  className="flex items-center gap-1 text-[12px] text-[var(--text-tertiary)] hover:text-red-400 transition-colors"
+                >
+                  <Trash2 size={12} /> Remove
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
+      {!editing && (
+        extra.isPending ? (
+          <p className="mt-5 text-[12px] text-[var(--text-tertiary)] flex items-center gap-2">
+            <Loader2 size={12} className="animate-spin" /> Loading tracklist…
+          </p>
+        ) : more?.tracklist?.length ? (
+          <div className="mt-5 pt-4 border-t border-[var(--border-subtle)]">
+            <h3 className="text-[10px] uppercase tracking-[0.2em] text-[var(--text-tertiary)] mb-3">Tracklist</h3>
+            <Tracklist tracks={more.tracklist} />
+          </div>
+        ) : null
+      )}
     </div>
   )
 }

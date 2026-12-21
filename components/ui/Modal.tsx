@@ -10,7 +10,7 @@ interface ModalProps {
   children: ReactNode
   title?: string
   description?: string
-  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full'
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '3xl' | 'full'
   showCloseButton?: boolean
   closeOnEscape?: boolean
   closeOnBackdrop?: boolean
@@ -57,6 +57,7 @@ export function Modal({
     md: 'max-w-md',
     lg: 'max-w-lg',
     xl: 'max-w-xl',
+    '3xl': 'max-w-3xl',
     full: 'max-w-[90vw] max-h-[90vh]',
   }
 

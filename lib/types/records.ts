@@ -78,3 +78,21 @@ export interface RecordEditOptions {
   mediaConditions: string[] | null
   sleeveConditions: string[] | null
 }
+
+export type RecordTrack =
+  | { heading: true; title: string }
+  | { heading?: false; position?: string; title: string; duration?: string }
+
+/** Details fetched when a record is opened. Each part is missing if its source could not be read. */
+export interface RecordExtraDetails {
+  genres?: string[]
+  styles?: string[]
+  country?: string
+  /** Year of the first release of this album, from its Discogs master. */
+  originalYear?: number
+  tracklist?: RecordTrack[]
+  community?: { have: number; want: number; rating?: { average: number; count: number } }
+  appleMusicUrl: string
+  /** False when the link is a search, not the album itself. */
+  appleMusicExact: boolean
+}

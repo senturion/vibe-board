@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/contexts/AuthContext'
-import type { CoversResponse, NewVinylRecord, RecordEdit, RecordEditOptions, SyncResponse, VinylRecord } from '@/lib/types'
+import type { CoversResponse, NewVinylRecord, RecordEdit, RecordEditOptions, RecordExtraDetails, SyncResponse, VinylRecord } from '@/lib/types'
 import type { Database } from '@/lib/supabase/types'
 import { mapRecord, newRecordsOnly } from '@/lib/records'
 import { notifyError } from '@/lib/notify'
@@ -285,6 +285,22 @@ export function useRecordEditOptions(enabled: boolean) {
       const body = (await res.json().catch(() => ({}))) as Partial<RecordEditOptions> & { error?: string }
       if (!res.ok) throw new Error(body.error ?? `The server answered ${res.status}.`)
       return body as RecordEditOptions
+    },
+  })
+}
+
+/** Tracklist, genres and an Apple Music link for one record, loaded when it is opened. */
+export function useRecordExtraDetails(id: string | undefined) {
+  return useQuery({
+    queryKey: ['records', 'details', id],
+    enabled: !!id,
+    staleTime: Infinity,
+    retry: 1,
+    queryFn: async (): Promise<RecordExtraDetails> => {
+      const res = await fetch(`/api/records/${encodeURIComponent(id!)}/details`)
+      const body = (await res.json().catch(() => ({}))) as Partial<RecordExtraDetails> & { error?: string }
+      if (!res.ok) throw new Error(body.error ?? `The server answered ${res.status}.`)
+      return body as RecordExtraDetails
     },
   })
 }
